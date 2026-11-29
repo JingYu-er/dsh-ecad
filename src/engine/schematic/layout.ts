@@ -16,7 +16,7 @@
  * - 同列（环上的邻居）：两侧右边缘出，绕该列右外侧。
  */
 
-import type { SchBlock, SchematicDiagram } from "./model.js";
+import type { SchBlock, SchLink, SchematicDiagram } from "./model.js";
 
 /** 连线落在框的哪条边上。 */
 export type DiagramSide = "left" | "right" | "bottom";
@@ -37,12 +37,14 @@ export interface DiagramLayoutPath {
   readonly d: string;
   readonly lx: number;
   readonly ly: number;
-  readonly anchor: "middle" | "start";
+  readonly anchor: "middle" | "start" | "end";
   readonly dx: number;
   readonly ports: readonly { readonly x: number; readonly y: number }[];
 }
 
 export interface DiagramLayout {
+  /** 用的哪种摆法：中心辐射 / 分层 / 空图（测试与面板都靠它区分）。 */
+  readonly kind: "hub" | "layered" | "empty";
   readonly width: number;
   readonly height: number;
   readonly boxW: number;
@@ -145,7 +147,7 @@ interface EdgePlan {
  * 框之间不许重叠、线的两端必须落在框边上、线的每一段不许穿过任何一个框。
  */
 export function layoutDiagram(diagram: SchematicDiagram | null | undefined): DiagramLayout {
-  const empty: DiagramLayout = { width: 360, height: 240, boxW: BOX_W, boxH: BOX_H, columns: 0, boxes: [], paths: [] };
+  const empty: DiagramLayout = { kind: "empty", width: 360, height: 240, boxW: BOX_W, boxH: BOX_H, columns: 0, boxes: [], paths: [] };
   const blocks = (diagram?.blocks ?? []).filter((block) => typeof block?.id === "string" && block.id !== "");
   if (blocks.length === 0) return empty;
   const byId = new Map<string, SchBlock>();
@@ -172,6 +174,11 @@ export function layoutDiagram(diagram: SchematicDiagram | null | undefined): Dia
   const rootId =
     mcu?.id ??
     order.reduce((best, id) => ((degree.get(id) ?? 0) > (degree.get(best) ?? 0) ? id : best), order[0] ?? "");
+
+  // 中心辐射：主控（或度数最高的块）吃掉绝大多数连线时，外设分左右两列、主控居中。
+  // 参考 dsh-diagram 的 hub：手画的硬件框图是「主控在中间、外设围着」，
+  // 一根竖直长列虽然不交叉，但画布又瘦又高，读起来像清单不像框图。
+  if (isHubShaped(blocks.length, links, rootId)) return layoutHub(blocks, links, rootId);
 
   const layerOf = new Map<string, number>();
   layerOf.set(rootId, 0);
@@ -422,6 +429,7 @@ export function layoutDiagram(diagram: SchematicDiagram | null | undefined): Dia
   const boxRight = boxes.reduce((max, box) => Math.max(max, box.x + box.w), 0);
   const boxBottom = boxes.reduce((max, box) => Math.max(max, box.y + box.h), 0);
   return {
+    kind: "layered",
     width: Math.max(maxX, boxRight + MARGIN, 360),
     height: Math.max(maxY, boxBottom + MARGIN, 240),
     boxW: BOX_W,
@@ -431,3 +439,198 @@ export function layoutDiagram(diagram: SchematicDiagram | null | undefined): Dia
     paths,
   };
 }
+
+/** 中心辐射的参数：主控两侧各留 78 px，刚好容得下折线竖段与网络名。 */
+const HUB_GAP = 78;
+const HUB_MARGIN = 30;
+/** 主控同一边上相邻两条边的通道间距（竖段各占一条 lane，压成一根就看不出连了几条）。 */
+const HUB_LANE = 8;
+/** 非主控边（外设之间）走图形下方的通道，离内容底部留出的第一层高度。 */
+const UNDER_GAP = 16;
+
+/**
+ * 要不要用中心辐射：主控（或度数最高的块）至少吃掉 70% 的连线。
+ * 阈值取 0.7 而不是「有主控就 hub」——主控只连两根线、其余全是外设互相连时，
+ * 分层布局能把链路讲清楚，硬摆成辐射反而绕。
+ */
+function isHubShaped(blockCount: number, links: readonly SchLink[], centerId: string): boolean {
+  if (blockCount < 3 || links.length < 2) return false;
+  const incident = links.filter((link) => link.from === centerId || link.to === centerId).length;
+  return incident / links.length >= 0.7;
+}
+
+/**
+ * 中心辐射布局（S248）：主控居中，外设前一半在左、后一半在右，两列等高居中。
+ *
+ * 参考 dsh-diagram 的 hub（中心 + 环绕槽位），但槽位换成「左右两列等高分」：
+ * 参考版的 8 个槽位是按 nodeW*2 + hGap 的画布宽算的，一列塞 3 个就会互相压，
+ * 两列不会，而且 8 个外设时画布是 816×374，不是一根 553×760 的竖条。
+ *
+ * 走线三条规则：
+ * - 主控边：横出 → 沿本列 lane 竖走 → 横进主控端口；主控边上的端口按外设顺序均分，
+ *   两条边不会挤在同一个点上；
+ * - 外设之间的边：从框底下来，走图形下方的通道，再上到对端框底；
+ * - 标签一律贴外设那一端、落在间隙里：贴主控会被别的 lane 压，放中点会骑到框上。
+ */
+function layoutHub(blocks: readonly SchBlock[], links: readonly SchLink[], centerId: string): DiagramLayout {
+  const center = blocks.find((block) => block.id === centerId);
+  const others = blocks.filter((block) => block.id !== centerId);
+  const half = Math.ceil(others.length / 2);
+  const left = others.slice(0, half);
+  const right = others.slice(half);
+  const leftIds = new Set(left.map((block) => block.id));
+  const rightIds = new Set(right.map((block) => block.id));
+  const columnIndex = new Map<string, number>();
+  left.forEach((block, index) => columnIndex.set(block.id, index));
+  right.forEach((block, index) => columnIndex.set(block.id, index));
+
+  const peersOf = (link: SchLink): boolean => link.from !== centerId && link.to !== centerId;
+  const sameColumn = (link: SchLink): boolean =>
+    (leftIds.has(link.from) && leftIds.has(link.to)) || (rightIds.has(link.from) && rightIds.has(link.to));
+  const peerLinks = links.filter(peersOf);
+  const crossLinks = peerLinks.filter((link) => !sameColumn(link));
+  const sameLinks = peerLinks.filter(sameColumn);
+
+  // 内间隙要同时装下主控的 lane 与本列外设之间的 lane：两排各从自己那一侧往外长，
+  // 中间留 24 px，画布宽度只跟着真的用到的 lane 涨，不按最坏情况预留。
+  const hubPeers = (column: readonly SchBlock[]): number =>
+    column.filter((block) => links.some((link) => (link.from === centerId && link.to === block.id) || (link.to === centerId && link.from === block.id))).length;
+  const portCount = Math.max(hubPeers(left), hubPeers(right), 1);
+  // 同列边与跨列边都从内间隙竖着下/上（跨列边先落到本侧间隙再横过下方的通道），
+  // 所以每条边都要占一条 lane：按两侧各用了几条算间隙。
+  const touched = (columnIds: ReadonlySet<string>): number =>
+    peerLinks.filter((link) => columnIds.has(link.from) || columnIds.has(link.to)).length;
+  const peerLaneCount = Math.max(touched(leftIds), touched(rightIds));
+  const gap = Math.max(HUB_GAP, 20 + (portCount - 1) * HUB_LANE + 14 + (peerLaneCount - 1) * HUB_LANE + 24);
+
+  const rows = Math.max(left.length, right.length, 1);
+  const stackH = rows * BOX_H + Math.max(0, rows - 1) * GAP_Y;
+  const hubX = HUB_MARGIN + BOX_W + gap;
+  const rightX = hubX + BOX_W + gap;
+  const hubY = HUB_MARGIN + (stackH - BOX_H) / 2;
+
+  const placed = new Map<string, Placed>();
+  if (center !== undefined) placed.set(centerId, { block: center, x: hubX, y: hubY, w: BOX_W, h: BOX_H });
+  const addColumn = (column: readonly SchBlock[], x: number): void => {
+    const height = column.length * BOX_H + Math.max(0, column.length - 1) * GAP_Y;
+    const top = HUB_MARGIN + (stackH - height) / 2;
+    column.forEach((block, index) => {
+      placed.set(block.id, { block, x, y: top + index * (BOX_H + GAP_Y), w: BOX_W, h: BOX_H });
+    });
+  };
+  addColumn(left, HUB_MARGIN);
+  addColumn(right, rightX);
+
+  const contentBottom = HUB_MARGIN + stackH;
+  const height =
+    crossLinks.length === 0
+      ? contentBottom + HUB_MARGIN
+      : contentBottom + UNDER_GAP + (crossLinks.length - 1) * HUB_LANE + HUB_MARGIN;
+
+  /** 主控边上的端口：k 条边把这边均分成 k+1 段，端口落在每段中点。 */
+  const portY = (index: number, count: number): number => hubY + (BOX_H * (index + 1)) / (count + 1);
+
+  let underLane = 0;
+  let leftLane = 0;
+  let rightLane = 0;
+  const paths: DiagramLayoutPath[] = [];
+  for (const link of links) {
+    const from = placed.get(link.from);
+    const to = placed.get(link.to);
+    if (from === undefined || to === undefined) continue;
+    const key = link.from + "|" + link.to + "#" + String(paths.length);
+    const points: { x: number; y: number }[] = [];
+    let lx = 0;
+    let ly = 0;
+    let anchor: DiagramLayoutPath["anchor"] = "middle";
+
+    if (!peersOf(link)) {
+      const peer = link.from === centerId ? to : from;
+      const onLeft = leftIds.has(peer.block.id);
+      const column = onLeft ? left : right;
+      const index = columnIndex.get(peer.block.id) ?? 0;
+      const corridorX = onLeft ? hubX - 20 - index * HUB_LANE : hubX + BOX_W + 20 + index * HUB_LANE;
+      const peerEdgeX = onLeft ? peer.x + peer.w : peer.x;
+      const hubEdgeX = onLeft ? hubX : hubX + BOX_W;
+      const peerY = peer.y + peer.h / 2;
+      const port = portY(index, column.length);
+      if (link.from === centerId) {
+        points.push({ x: hubEdgeX, y: port }, { x: corridorX, y: port }, { x: corridorX, y: peerY }, { x: peerEdgeX, y: peerY });
+      } else {
+        points.push({ x: peerEdgeX, y: peerY }, { x: corridorX, y: peerY }, { x: corridorX, y: port }, { x: hubEdgeX, y: port });
+      }
+      // 标签居中放在外设那一侧的间隙里：左列在框右侧 26 px，右列镜像。
+      lx = onLeft ? peerEdgeX + 26 : peerEdgeX - 26;
+      ly = peerY - 7;
+    } else if (sameColumn(link)) {
+      // 同一列的两块之间：走本列与主控之间的内间隙。走框下方的通道会从同列更靠下的
+      // 那块框里穿过去（sensor→nfc 就是这样被框盖住的），内间隙两侧都是空的。
+      const onLeft = leftIds.has(link.from);
+      const lane = onLeft ? leftLane++ : rightLane++;
+      const corridorX = onLeft ? HUB_MARGIN + BOX_W + 14 + lane * HUB_LANE : rightX - 14 - lane * HUB_LANE;
+      const edgeX = onLeft ? from.x + from.w : from.x;
+      const otherX = onLeft ? to.x + to.w : to.x;
+      const fromY = from.y + from.h / 2;
+      const toY = to.y + to.h / 2;
+      points.push({ x: edgeX, y: fromY }, { x: corridorX, y: fromY }, { x: corridorX, y: toY }, { x: otherX, y: toY });
+      // 标签往外侧偏，文字朝远离框的方向长：左列 anchor start，右列 anchor end。
+      lx = onLeft ? corridorX + 4 : corridorX - 4;
+      ly = (fromY + toY) / 2 - 7;
+      anchor = onLeft ? "start" : "end";
+    } else {
+      // 跨列：从本侧内间隙竖着下去，沿内容下方的通道横过去，再从对侧内间隙上来。
+      // 直接从框底往下会穿过同列更靠下的框（列的中间没有空隙可走），所以两端都先进间隙。
+      const bandY = contentBottom + UNDER_GAP + underLane * HUB_LANE;
+      underLane += 1;
+      const fromLeft = leftIds.has(link.from);
+      const fromCorridor = fromLeft
+        ? HUB_MARGIN + BOX_W + 14 + leftLane++ * HUB_LANE
+        : rightX - 14 - rightLane++ * HUB_LANE;
+      const toCorridor = fromLeft
+        ? rightX - 14 - rightLane++ * HUB_LANE
+        : HUB_MARGIN + BOX_W + 14 + leftLane++ * HUB_LANE;
+      const fromEdgeX = fromLeft ? from.x + from.w : from.x;
+      const toEdgeX = fromLeft ? to.x : to.x + to.w;
+      const fromY = from.y + from.h / 2;
+      const toY = to.y + to.h / 2;
+      points.push(
+        { x: fromEdgeX, y: fromY },
+        { x: fromCorridor, y: fromY },
+        { x: fromCorridor, y: bandY },
+        { x: toCorridor, y: bandY },
+        { x: toCorridor, y: toY },
+        { x: toEdgeX, y: toY },
+      );
+      lx = (fromCorridor + toCorridor) / 2;
+      ly = bandY - 7;
+    }
+
+    paths.push({
+      key,
+      label: link.label,
+      d: roundedPath(points),
+      lx,
+      ly,
+      anchor,
+      dx: 0,
+      ports: points,
+    });
+  }
+
+  const boxes: DiagramLayoutBox[] = blocks
+    .map((block) => placed.get(block.id))
+    .filter((entry): entry is Placed => entry !== undefined)
+    .map((entry) => ({ x: entry.x, y: entry.y, w: entry.w, h: entry.h, block: entry.block }));
+
+  return {
+    kind: "hub",
+    width: Math.max(rightX + BOX_W + HUB_MARGIN, 360),
+    height: Math.max(height, 240),
+    boxW: BOX_W,
+    boxH: BOX_H,
+    columns: 3,
+    boxes,
+    paths,
+  };
+}
+
