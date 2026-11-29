@@ -1416,229 +1416,19 @@ window.__ModuleLoader__.load({
       other: "OTHER",
     };
 
-    /** 把 diagram 排成两列：主控在左、其余在右；返回画布尺寸与坐标。 */
-    /**
-     * 模块框图的布局（S90，S101 重画）。
-     *
-     * 左列是主控，右列是外设；连线走「独立通道」：每条线在自己的 x 上纵向折一次，
-     * 通道按目标高度排序分配，所以不会出现多条线压在同一段竖线上的情况。
-     * 拐角用 6px 圆角，标签压在靠近目标的横段上，并描一圈底色当作遮罩。
-     */
-    // 连线从框的哪一侧出去：谁占主导走谁那一侧。这样同一个框可以从上下左右四个方向进出，
-    // 图就是发散的网状结构，不会把所有线都挤到同一列上、拉成一条很长的竖图。
-    function sideToward(from, to) {
-      const dx = to.x - from.x;
-      const dy = to.y - from.y;
-      if (Math.abs(dx) >= Math.abs(dy)) return dx >= 0 ? "right" : "left";
-      return dy >= 0 ? "bottom" : "top";
-    }
+    // 模块框图的布局改由服务端算（S247）：src/engine/schematic/layout.ts 用分层算法给出
+    // 坐标、折线与标签位置，面板只负责画。
+    //
+    // 为什么搬走：以前那版在浏览器里按序号绕环摆（S90/S101），框宽随文字变，摆到第 7、8 个
+    // 就开始互相压，连线绕半圈、标签飘在空白处；更要命的是它长在渲染函数里，没人能给它写用例。
+    // 搬成纯函数之后，「不许互相压」「不许穿过框」这些都能离线钉住。
+    const EMPTY_LAYOUT = { width: 360, height: 240, boxW: 200, boxH: 62, boxes: [], paths: [] };
 
-    // 框宽跟着文字走：两个字的「主控」不该占一个能放八个字的框，八个字的模块名也不该被截断。
-    function blockWidth(label) {
-      const length = String(label).length;
-      return Math.max(96, Math.min(236, 30 + Math.ceil(length * 13)));
-    }
-
-    function portAnchor(point, side, t) {
-      const w = typeof point.w === "number" ? point.w : 200;
-      const h = typeof point.h === "number" ? point.h : 62;
-      if (side === "right") return { x: point.x + w, y: point.y + h * t };
-      if (side === "left") return { x: point.x, y: point.y + h * t };
-      if (side === "top") return { x: point.x + w * t, y: point.y };
-      return { x: point.x + w * t, y: point.y + h };
-    }
-
-    function portNormal(side) {
-      if (side === "right") return { x: 1, y: 0 };
-      if (side === "left") return { x: -1, y: 0 };
-      if (side === "top") return { x: 0, y: -1 };
-      return { x: 0, y: 1 };
-    }
-
-    // 直角折线 + 圆角：把拐点换成半径 8 的二次贝塞尔，线看起来是「走」过去的，不是硬折。
-    function roundedPath(points) {
-      const radius = 8;
-      let d = "M " + points[0].x + " " + points[0].y;
-      for (let i = 1; i < points.length; i += 1) {
-        const prev = points[i - 1];
-        const curr = points[i];
-        const next = points[i + 1];
-        if (next === undefined) {
-          d += " L " + curr.x + " " + curr.y;
-          continue;
-        }
-        const inX = curr.x - prev.x;
-        const inY = curr.y - prev.y;
-        const outX = next.x - curr.x;
-        const outY = next.y - curr.y;
-        const inLen = Math.hypot(inX, inY);
-        const outLen = Math.hypot(outX, outY);
-        if (inLen < 1 || outLen < 1 || Math.abs(inX * outY - inY * outX) < 0.01) {
-          d += " L " + curr.x + " " + curr.y;
-          continue;
-        }
-        const r = Math.min(radius, inLen / 2, outLen / 2);
-        const ax = curr.x - (inX / inLen) * r;
-        const ay = curr.y - (inY / inLen) * r;
-        const bx = curr.x + (outX / outLen) * r;
-        const by = curr.y + (outY / outLen) * r;
-        d += " L " + ax + " " + ay + " Q " + curr.x + " " + curr.y + " " + bx + " " + by;
-      }
-      return d;
-    }
-
-    // 网状（hub-and-spoke）布局：主控居中，其余模块按连线数从右侧开始绕环摆放，
-    // 连线从各自面对对方的一侧进出。画布接近正方，不会随模块数线性变长。
-    function layoutSchematic(diagram) {
-      // diagram 可能整个缺失（接口失败、老版本回包）：undefined 不算 null，
-      // 直接读 .blocks 会抛 ReferenceError 把面板卸载成空白。
-      const safe = diagram === null || diagram === undefined ? {} : diagram;
-      const blocks = Array.isArray(safe.blocks) ? safe.blocks : [];
-      const links = Array.isArray(safe.links) ? safe.links : [];
-      const boxH = 62;
-      const stub = 18;
-      const margin = 26;
-      const mcuBlocks = blocks.filter((block) => block.kind === "mcu");
-      const others = blocks.filter((block) => block.kind !== "mcu");
-      const degree = new Map();
-      for (const link of links) {
-        degree.set(link.from, (degree.get(link.from) ?? 0) + 1);
-        degree.set(link.to, (degree.get(link.to) ?? 0) + 1);
-      }
-      others.sort((one, other) => (degree.get(other.id) ?? 0) - (degree.get(one.id) ?? 0));
-      const n = Math.max(others.length, 1);
-      // 主控的端口数决定它的高度；其余框固定高度。环半径随模块数增加，框才不会贴在一起。
-      const mcuLinkCount = links.filter((link) => mcuBlocks.some((block) => block.id === link.from || block.id === link.to)).length;
-      const mcuWidth = blockWidth(mcuBlocks.length > 0 ? mcuBlocks[0].label : "主控");
-      const mcuHeight = Math.max(boxH, mcuLinkCount * 26 + 22);
-      const ringX = 290 + Math.max(0, n - 4) * 36;
-      const ringY = 190 + Math.max(0, n - 4) * 30;
-      const centerX = ringX + mcuWidth / 2 + margin;
-      const centerY = ringY + Math.max(mcuHeight, boxH) / 2 + margin;
-      const pos = new Map();
-      for (const block of mcuBlocks) {
-        pos.set(block.id, { x: centerX - mcuWidth / 2, y: centerY - mcuHeight / 2, w: mcuWidth, h: mcuHeight });
-      }
-      others.forEach((block, index) => {
-        const angle = ((index * 360) / n - 30) * (Math.PI / 180);
-        const px = centerX + Math.cos(angle) * ringX;
-        const py = centerY + Math.sin(angle) * ringY;
-        const w = blockWidth(block.label);
-        pos.set(block.id, { x: px - w / 2, y: py - boxH / 2, w: w, h: boxH });
-      });
-      const boxes = blocks
-        .filter((block) => pos.has(block.id))
-        .map((block) => Object.assign({}, pos.get(block.id), { block: block }));
-      const centerOf = (point) => ({
-        x: point.x + (typeof point.w === "number" ? point.w : 200) / 2,
-        y: point.y + (typeof point.h === "number" ? point.h : boxH) / 2,
-      });
-
-      const edges = [];
-      for (const link of links) {
-        const a = pos.get(link.from);
-        const b = pos.get(link.to);
-        if (a === undefined || b === undefined || a === b) continue;
-        edges.push({ link: link, a: a, b: b, sideA: sideToward(centerOf(a), centerOf(b)), sideB: sideToward(centerOf(b), centerOf(a)) });
-      }
-      // 同一侧的多根线按对端坐标排序后均匀分槽：全落在中点会叠成一根线。
-      const slots = new Map();
-      const pushSlot = (key, entry) => {
-        const list = slots.get(key) ?? [];
-        list.push(entry);
-        slots.set(key, list);
-      };
-      for (const edge of edges) {
-        pushSlot(edge.link.from + "|" + edge.sideA, { side: edge.sideA, other: centerOf(edge.b), edge: edge });
-        pushSlot(edge.link.to + "|" + edge.sideB, { side: edge.sideB, other: centerOf(edge.a), edge: edge });
-      }
-      const tOf = new Map();
-      for (const [key, list] of slots) {
-        const vertical = key.endsWith("|left") || key.endsWith("|right");
-        list.sort((one, other) => (vertical ? one.other.y - other.other.y : one.other.x - other.other.x));
-        list.forEach((entry, index) => {
-          tOf.set(key + "|" + entry.edge.link.from + "|" + entry.edge.link.to, (index + 1) / (list.length + 1));
-        });
-      }
-
-      const buildPath = (edge) => {
-        const keyA = edge.link.from + "|" + edge.sideA;
-        const keyB = edge.link.to + "|" + edge.sideB;
-        const tA = tOf.get(keyA + "|" + edge.link.from + "|" + edge.link.to) ?? 0.5;
-        const tB = tOf.get(keyB + "|" + edge.link.from + "|" + edge.link.to) ?? 0.5;
-        let start = portAnchor(edge.a, edge.sideA, tA);
-        let end = portAnchor(edge.b, edge.sideB, tB);
-        // 能直着走就别拐弯：两端高度（或水平位置）本来就落在对方框的范围内时，
-        // 把端口挪到同一水平线/竖线上，线就是一条直的。
-        const horizontal = edge.sideA === "left" || edge.sideA === "right";
-        // 同一根轴上的两个侧面（左/右，或上/下）就能拉直：不必要求完全同侧，
-        // 否则「下出线上进」这种最常见的连法永远会多拐一个弯。
-        const sameAxis = horizontal === (edge.sideB === "left" || edge.sideB === "right");
-        if (horizontal && sameAxis) {
-          const lowB = edge.b.y + Math.min(16, edge.b.h / 2);
-          const highB = edge.b.y + edge.b.h - Math.min(16, edge.b.h / 2);
-          if (start.y >= lowB && start.y <= highB) {
-            end = { x: end.x, y: start.y };
-          } else {
-            const lowA = edge.a.y + Math.min(16, edge.a.h / 2);
-            const highA = edge.a.y + edge.a.h - Math.min(16, edge.a.h / 2);
-            if (end.y >= lowA && end.y <= highA) start = { x: start.x, y: end.y };
-          }
-        }
-        if (!horizontal && sameAxis) {
-          const lowB = edge.b.x + 20;
-          const highB = edge.b.x + edge.b.w - 20;
-          if (start.x >= lowB && start.x <= highB) {
-            end = { x: start.x, y: end.y };
-          } else {
-            const lowA = edge.a.x + 20;
-            const highA = edge.a.x + edge.a.w - 20;
-            if (end.x >= lowA && end.x <= highA) start = { x: end.x, y: start.y };
-          }
-        }
-        const normalA = portNormal(edge.sideA);
-        const normalB = portNormal(edge.sideB);
-        const from = { x: start.x + normalA.x * stub, y: start.y + normalA.y * stub };
-        const to = { x: end.x + normalB.x * stub, y: end.y + normalB.y * stub };
-        const horizontalFirst = horizontal;
-        const corner = horizontalFirst ? { x: to.x, y: from.y } : { x: from.x, y: to.y };
-        const points = [start, from];
-        if (Math.abs(corner.x - from.x) > 0.5 || Math.abs(corner.y - from.y) > 0.5) points.push(corner);
-        if (Math.abs(to.x - corner.x) > 0.5 || Math.abs(to.y - corner.y) > 0.5) points.push(to);
-        points.push(end);
-        // 标签放在最长的那一段旁边：贴拐角会压到线，贴框会压到字。
-        let best = { len: 0, mid: { x: start.x, y: start.y }, horizontal: true };
-        for (let i = 1; i < points.length; i += 1) {
-          const p0 = points[i - 1];
-          const p1 = points[i];
-          const len = Math.hypot(p1.x - p0.x, p1.y - p0.y);
-          if (len > best.len) {
-            best = { len: len, mid: { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 }, horizontal: Math.abs(p1.x - p0.x) >= Math.abs(p1.y - p0.y) };
-          }
-        }
-        return {
-          key: edge.link.from + "|" + edge.link.to,
-          d: roundedPath(points),
-          label: edge.link.label,
-          lx: best.mid.x,
-          ly: best.horizontal ? best.mid.y - 6 : best.mid.y,
-          anchor: best.horizontal ? "middle" : "start",
-          dx: best.horizontal ? 0 : 6,
-          ports: [{ x: start.x, y: start.y }, { x: end.x, y: end.y }],
-        };
-      };
-
-      const paths = edges.map(buildPath);
-      const maxX = Math.max(...boxes.map((box) => box.x + box.w), 0);
-      const maxY = Math.max(...boxes.map((box) => box.y + box.h), 0);
-      return {
-        width: Math.max(maxX + margin, 360),
-        height: Math.max(maxY + margin, 240),
-        boxW: 200,
-        boxH: boxH,
-        boxes: boxes,
-        paths: paths,
-      };
+    /** 取服务端算好的布局。老版本回包没有 diagramLayout：退化成空图，别抛错把面板卸成空白。 */
+    function schematicLayout(schematic) {
+      const layout = schematic !== null && typeof schematic === "object" ? schematic.diagramLayout : null;
+      if (layout === null || typeof layout !== "object" || !Array.isArray(layout.boxes)) return EMPTY_LAYOUT;
+      return layout;
     }
 
 
@@ -3549,7 +3339,7 @@ function EcadPanel(props) {
         const parts = dir.split(/[\\/]/u);
         return parts.length === 0 ? dir : parts[parts.length - 1];
       };
-      const layout = layoutSchematic(schematic === null ? null : schematic.diagram);
+      const layout = schematicLayout(schematic);
       const findings = schematic === null || !Array.isArray(schematic.findings) ? [] : schematic.findings;
       const errors = findings.filter((item) => item.severity === "error");
       const warnings = findings.filter((item) => item.severity === "warning");
@@ -3620,18 +3410,18 @@ function EcadPanel(props) {
                 e(
                   "defs",
                   { key: "defs" },
+                  // 箭头：线从哪个框出来、插进哪个框，只看一根线是分不清的。
                   e(
-                    "pattern",
-                    { id: "d32-sch-grid", width: "16", height: "16", patternUnits: "userSpaceOnUse" },
-                    e("circle", { cx: "1", cy: "1", r: "1", fill: "var(--dsw-alias-border-l3)" }),
+                    "marker",
+                    { id: "d32-sch-arrow", viewBox: "0 0 10 10", refX: "9", refY: "5", markerWidth: "7", markerHeight: "7", orient: "auto-start-reverse" },
+                    e("path", { d: "M 0 0 L 10 5 L 0 10 z", fill: "var(--dsw-alias-label-tertiary)" }),
                   ),
                 ),
-                e("rect", { key: "bg", x: 0, y: 0, width: layout.width, height: layout.height, fill: "url(#d32-sch-grid)", opacity: 0.55 }),
                 ...layout.paths.map((path) =>
                   e(
                     "g",
                     { key: "link-" + path.key },
-                    e("path", { d: path.d, fill: "none", stroke: "var(--dsw-alias-label-tertiary)", strokeWidth: 1 }),
+                    e("path", { d: path.d, fill: "none", stroke: "var(--dsw-alias-label-tertiary)", strokeWidth: 1, markerEnd: "url(#d32-sch-arrow)" }),
                     e(
                       "text",
                       {
@@ -3661,13 +3451,6 @@ function EcadPanel(props) {
                     e("text", { x: box.x + 12, y: box.y + 38, fill: "var(--dsw-alias-label-primary)", fontSize: "13px" }, box.block.label.length > 22 ? box.block.label.slice(0, 21) + "…" : box.block.label),
                     e("text", { x: box.x + 12, y: box.y + 54, fill: "var(--dsw-alias-label-tertiary)", fontSize: "11px" }, String(Array.isArray(box.block.refs) ? box.block.refs.length : 0) + " 个元件"),
                   ),
-                ),
-                ...layout.paths.flatMap((path) =>
-                  Array.isArray(path.ports)
-                    ? path.ports.map((port, portIndex) =>
-                        e("circle", { key: "port-" + path.key + "-" + String(portIndex), cx: String(port.x), cy: String(port.y), r: 2, fill: "var(--dsw-alias-label-tertiary)" }),
-                      )
-                    : [],
                 ),
               ),
             );

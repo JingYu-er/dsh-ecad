@@ -50,6 +50,7 @@ import { decodeFault, groupFaults } from "./fault-hints.js";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { findRootSchematic, readSchematic } from "./schematic/model.js";
+import { layoutDiagram } from "./schematic/layout.js";
 import { checkSchematic } from "./schematic/checks.js";
 import { findLatestKicadBuild, listCircuitEntries, planEcadWorkspace, runTsciBuild } from "./ecad/tsci.js";
 import { exportEmbeddedLibraries } from "./ecad/libs.js";
@@ -763,6 +764,7 @@ export async function handleWebApi(input: {
           component.pins.map((pin) => ({ ref: component.ref, pin: pin.number, name: pin.name, net: pin.net })),
         ),
         diagram: report.diagram,
+        diagramLayout: layoutDiagram(report.diagram),
         warnings: report.warnings,
         findings: check.findings,
         summary: check.summary,

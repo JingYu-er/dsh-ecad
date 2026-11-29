@@ -1,3 +1,17 @@
+### 二百五十一、布局要能写用例，就不能长在渲染函数里（S247）
+
+判断/取证：面板里的原理图框图是「环形布局」——按模块序号摆一圈，框宽随文字变。模块一多就互相压：两列还没排完，宽框已经探进通道，把别行的折线、标签一起盖住；更根本的是这段逻辑写在 SVG 渲染函数里（原 `client/client.js` 1419–1642，含 sideToward / blockWidth / portAnchor / portNormal / roundedPath / layoutSchematic），连一条用例都写不了，只能靠肉眼看截图。
+
+改法：布局搬到服务端纯函数 `src/engine/schematic/layout.ts`（约 14.8 KB），面板只画。分层取主控为根做 BFS，列内两遍 barycenter 压交叉，列内同宽右对齐；前向边（目标在右）走右→左，反向边从两侧底边出、走图形**下方**的通道 `laneY = bottomEdge + 18 + i*12`，同列边绕该列右侧。接线：`/ecad/schematic` 回包多一个 `diagramLayout`（`layoutDiagram(report.diagram)`），面板 `schematicLayout()` 读它，老回包没有这个字段就退化成 `EMPTY_LAYOUT`。同时删掉环形布局整段、点阵 pattern 与端口圆点，连线改用箭头 marker。
+
+实拍抓到三条教训（本机没有栅格化工具，用 `file://` + 浏览器截图核对）：
+
+1. **同列必须同宽**。框宽随文字变时，「NFC 天线与标签」这种宽框的左边探进通道，同一列别的行的线就从它身上穿过去——USART1 只剩 "USA…"、I2C1 整个被遮。把 `entry.w` 改成列宽（列内取最宽的那个），左边缘才对齐，通道才有干净的竖带。
+2. **标签别放竖段中点**。前向边的标签原在 `labelY = (fromY+toY)/2`：跨多行时那个高度正好是别的行框的位置，标签直接被压住。改成贴着目标端口放（`labelX` 取间隙中线 clamp、`labelY = toY - 6`）。
+3. **竖段取间隙中线**，不要「贴着目标框内侧 26px」：贴框的竖线和相邻行的宽框缠在一起，看起来像穿过框。
+
+测试 `test/diagram-layout-units.test.mjs` 8 条（星形两列 / 四层链 x 单调 / 反向边绕行 / 同列两条边分通道 / 孤立模块单独一列 / 空图缺图 / 确定性 / key 唯一），断言是采样比几何：框不重叠、端口在框边、每点不在任何框内、标签在画布内。全量 34 套件 pass（`npm run build` 的 esbuild 子进程在本机沙箱被拒，`spawn EPERM`，与代码无关；改用 `npx tsc` + 直接跑 `test/*.test.mjs`）。
+
 ### 二百五十、风格不在事后改，在两个代价参数里（S246）
 
 用户的第三条规则是「少拐弯」。我们把引擎的两个代价参数拿出来做四臂对照（同一块四层板 `chain4/03-planes`，其余参数一致）：
