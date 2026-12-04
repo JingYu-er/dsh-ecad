@@ -1,3 +1,20 @@
+### 二百五十三、能复制的就不依赖，但要先证明拷走不会坏（S249）
+
+判断/取证：路线 A 要用华秋的 `@huaqiu/dsh-tool-kicad-schematic-gen` 的 `./builder` 生成原理图。原先打算运行时 import 已安装的插件包，用户要求直接复制进本仓库（"不需要重复造轮子"）。许可先落实：GitHub 仓库 `Huaqiu-Electronics/dsh-pcb-eda` 是 public，API 报 `license.spdx_id = "MIT"`，仓库根 `LICENSE` 全文是 MIT（Copyright (c) 2026 深圳华秋智联股份有限公司）；npm 上 0.7.32 的元数据也写 `"license": "MIT"`。**本机安装的 0.6.20 副本的 `package.json` 没有 license 字段、目录里也没有 LICENSE 文件**——是打包遗漏，不是另一个许可，这点要说清楚，否则"无 LICENSE 的商业插件代码"这个误判会一直传下去。
+
+复制面比预想的小：`lib/builder.js`（55,949 B）+ 它唯一的相对依赖 `lib/grid-check-BgWU7a8j.js`（75,077 B），约 131 KB 两个文件。0.7.32 与 0.6.20 的这两个产物字节一致（都是 2026-10-26 16:15 构建），所以按哪个版本 vendoring 都一样。可拷的判据不是许可而是这三条：① builder.js 只 import 自身 chunk 与 `node:fs/path/crypto`，`@deepseek-ai/cordis`、`dsh-tools`、`sharp`、`pdfjs-dist` 只出现在 `lib/index.js`（插件入口），不在 builder 的依赖链上；② 全文 **没有 `import.meta`、`__dirname`、`fileURLToPath`**（grep 0 命中），说明它不按自身路径找资源；③ 符号库路径、模板目录、输出目录全是调用方传参（`libraryPath`、`templateDir`、`save(directory)`）。第 ② 条是判据里的关键——有它才能保证"换个目录放进去行为不变"，否则拷完会在某个 `readFileSync(join(__dirname, ...))` 上炸。
+
+改法：`vendor/huaqiu-schematic-builder/` 放 `builder.js`、`grid-check-BgWU7a8j.js`、`builder.d.ts`、`LICENSE`（MIT 全文）、`PROVENANCE.md`（包名、版本 0.7.32、上游仓库、复制日期、逐文件 sha256、为什么复制、升级方法）。文件**字节不改**——改了就变成衍生作品，许可和可替换性都要重谈。`src/engine/schematic/upstream.ts` 是唯一引入口：先取仓库内副本，缺失再回退 `~/.dsh/hq/builtin-plugins/*/dsh-tool-kicad-schematic-gen/lib/builder.js`，都没有就报出尝试过的全部路径；成功结果缓存、失败不缓存。`package.json` 的 `files` 加 `vendor`。
+
+顺手记下几个只有跑起来才知道的契约：
+
+1. **`new Schematic()` 强制要设计说明文档**。缺 `designPlan:{path,sha256}` 直接抛 `DESIGN_PLAN_REQUIRED`；文档还要 ≤1 MiB、trim 后 ≥200 字符、有 `^#\s+\S` 与 `^##\s+\S`，否则 `DESIGN_PLAN_INCOMPLETE`；sha256 与传入不一致是 `DESIGN_PLAN_CHANGED`；读不到是 `DESIGN_PLAN_UNAVAILABLE`。这是硬门，不是提示——所以生成链路必须先生成 design brief 再生成图，顺序反了直接失败。
+2. **`render()` 的字段是 `schematic` / `project` / `resolvedFrames` / `changes`**，不是 `schematicText`（d.ts 里写的是 `ReturnType<typeof buildFlatCopy>`，照字面猜会撞 undefined）。
+3. **`region()` 自己就带一块功能框**。调一次 `region()` 加一次 `frame({autoBounds:true})`，`resolvedFrames` 会给两块：region 自己那块（origin+size）和 autoBounds 那块。别以为 `frame()` 是唯一出路。
+4. **产出的 `.kicad_sch` 是 `(version 20250114)`**，即 KiCad 9 的写法。本机 KiCad 10 的 `kicad-cli sch export svg` 能吃（实拍导出一张 93,556 B 的 SVG，只有 HKCU 注册表写入被沙箱拒的噪声），说明"9 格式 + 10 打开"这条不用额外处理。
+
+测试 `test/vendor-builder-units.test.mjs` 4 条：文件指纹与 PROVENANCE 一致（改一个字节就红）、导出面齐全（`Schematic`/`snapGrid`/`gridPoint`/`SCHEMATIC_GRID_MM=1.27`/`resolveKiCadPaths`，`snapGrid(10)=10.16`、`gridPoint([1,2])=[1.27,2.54]`）、缺 designPlan 必须抛 `DESIGN_PLAN_REQUIRED`、给了文档能生成以 `(kicad_sch` 开头且内嵌 `Device:R` 与 `R1`/`R2` 的图。全量 35 套件 pass（`npm run build` 仍卡 esbuild `spawn EPERM`，继续用 `npx tsc` + 直接跑 `test/*.test.mjs`）。
+
 ### 二百五十二、中心辐射是结构，槽位不是（S248）
 
 判断/取证：纯星形拓扑（1 主控 + 8 模块、主控吃掉 10 条边里的 7 条）用分层布局排出来是一根 553×760 的竖条——九块全在第 1 列，读起来是一列清单，看不出「谁来谁」的结构。用户重做了参考工程 `demo/dsh-diagram`（零依赖纯 JS 渲染器，模型只出 JSON、坐标全由代码算），它的 `layoutHub` 把主控摆中间、外设绕一圈。照它的 `example-circuit.json` 实拍：2×2 环绕确实紧凑，但 8 个槽位是按 `nodeW*2 + hGap` 算的，`W=538` 时左上框 44..224 与上中框 179..359 直接重叠，KEYS 与 MCU 框角互相压，标签「复位与启动」被 MCU 遮掉一半。所以学的是**中心辐射这个结构**，不是它的槽位几何。
