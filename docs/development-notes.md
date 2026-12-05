@@ -8,6 +8,8 @@
 
 教训：**汇总数字只说明「登记过的套件」都过了，不说明「存在的测试」都跑过。** 判断测试覆盖要看磁盘清单与 `suites` 的差集；TOTAL 涨得比预期少一格，就是有东西没被执行——这比一条红更隐蔽。
 
+补记（同日）：这 20 个里有 6 个读本机 KiCad 官方库与参考子集——`emit-units`、`emit-pages-units`、`sch-redraw-tool`、`symbol-map-units`、`symbol-library-units`、`vendor-builder-units`（后者第 13 行直接写死 `D:/app/KiCad/10.0/share/kicad/symbols/Device.kicad_sym`），CI 没装 KiCad 会红；上面 `env -u KICAD_SYMBOL_DIR` 那轮「144 条全过」是**假绿**（`env -u` 只是没有变量，本机磁盘上的目录还在，`symbol-map.ts:60` 的 `DEFAULT_KICAD_DIRS` 照样命中）。已把这 6 个从 `suites` 撤回并在原处写明原因，全量变为 **TOTAL pass=464 fail=0**；要进 CI，得先像 `test/fixtures/symbols/` 那样把它们要的符号自带一份。教训：`env -u` 不等于「目录不存在」，判断 hermetic 要看代码里的默认路径与硬编码。
+
 ### 二百七十三、出图用例自带符号夹具：CI 不该按本机 KiCad 找符号（S281）
 
 判断：S280 的三个新测试在本地全绿、CI 上 `source-pipeline-units` 却 2 条失败（其余 366 通过）。本地有 KiCad、CI 没有——这不是代码错，是**用例把开发机的安装当成了世界**。

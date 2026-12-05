@@ -94,14 +94,11 @@ const suites = [
   "netlist-units.test.mjs",
   "netlist-board-units.test.mjs",
   "gate-units.test.mjs",
-  "emit-units.test.mjs",
-  "emit-pages-units.test.mjs",
   "pages-units.test.mjs",
   "redraw-units.test.mjs",
-  "sch-redraw-tool.test.mjs",
-  "symbol-map-units.test.mjs",
-  "symbol-library-units.test.mjs",
-  "vendor-builder-units.test.mjs",
+  // emit-units / emit-pages-units / sch-redraw-tool / symbol-map-units / symbol-library-units /
+  // vendor-builder-units 读本机 KiCad 官方库与参考子集（CI 没装 KiCad），暂不登记；本机可单独
+  // node test/<名字>.test.mjs。要进 CI 先把它们要的符号像 test/fixtures/symbols 那样自带一份。
   "source-emit-units.test.mjs",
   "source-pipeline-units.test.mjs",
   "session-context-units.test.mjs",
