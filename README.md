@@ -224,3 +224,4 @@ tscircuit、poppler）各自保留其许可证。
 - [tscircuit 依赖审计](docs/tscircuit-audit.md)（哪些地方还挂着它、按阶段怎么摘）
 - [从网表建板](docs/pcb-from-netlist.md)（T7 P2 实验：kicad-cli 网表 → pcbnew 落封装/赋网络/板框）
 - [D_NFC 封装覆盖](docs/pcb-footprint-coverage.md)（官方库命中 12/15，缺的 3 个靠旧板内嵌封装兜底）
+- [改进计划状态](docs/improvement-status.md)（T1–T7 已落地项与验收证据，P3/P4 未做及进门条件）
