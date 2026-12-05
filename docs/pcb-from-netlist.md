@@ -111,6 +111,18 @@ DSH_ECAD_PCB_SOURCE=netlist
 4. KRT 布线与 `pcbnew-fill.py` 填铜；布线后那一步是新的，理由见上一节。
 
 参数拼装与结果解析由 `node test/netlist-board-units.test.mjs` 4 条覆盖（假 subprocess 记录 argv、按剧本写产物）。本会话里 node 的 `spawnSync` 恒 `EPERM`，所以真链路的证据仍是手工命令（见文末）。
+## 板级分区对账（S256）
+
+前四节都只证明「板子能建出来」。要替换 tscircuit，还得回答一件事：同一份设计，两条路连出来的东西是不是同一张网？`scripts/pcb-partition.mjs` 做这件事——按**连通簇**比，不按网名比。
+
+```
+# A = tscircuit 产物，B = 网表建板
+node scripts/pcb-partition.mjs --a ../hardware/D_NFC.kicad_pcb --b tmp/p3-parity/board.kicad_pcb
+```
+
+实测（43 件全落位、重排后）：两侧都是 **43 件 / 29 网 / 122 焊盘**，`partitionDiff.ok = true`，退出码 0。焊盘数比 `padsAssigned 126` 少 4 是解析器跳过了 `unconnected-*` 与 `J4.MP` 这类无网盘，两侧口径一致。
+
+为什么按分区而不按网名：tscircuit 的 `/GND` 与网表建板的 `/GND_1` 是同一张网，按名字比会把等价产物全报成差异；反过来两个网被误短时，按名字又看不出是哪几只脚。差异会点名到 `R1.2` 这种端点。
 ## 已知限制
 
 1. **未布线**：只到「摆放 + 网络 + 板框」。93 个未连接项就是这么来的，后续人工布线或接布线引擎。

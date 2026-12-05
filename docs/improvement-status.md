@@ -16,7 +16,7 @@
 | T7 P2 实验 | `src/engine/ecad/pcb/board-plan.ts`、`scripts/pcbnew-build.py`、`scripts/pcb-from-netlist.mjs` | D_NFC：43/43 落位（库 37 + 旧板内嵌 6）、33 网、126 焊盘赋网、0 跳过；`node test/board-plan-units.test.mjs` 6 条；`kicad-cli pcb drc` 与 `pcb render` 可打开。见 `docs/pcb-from-netlist.md` |
 | T4/T5 在线内核 | `docs/hqsch-probe.md` | 判定**只能静态实现**：DSH 插件集无 dsh-hqsch、HQSCH 未运行、9800/9876/9878 无监听 |
 
-## P3 的四个进门条件：三条已用实测满足（S254）
+## P3 的四个进门条件：四条已满足（S256）
 
 P2 第一版的板是「摆好 + 赋网 + 板框」，93 unconnected、35 clearance、8 shorting，确实不能替换 tscircuit。S254 把「可制造性」拆成可量化的三条并逐条验证（数字与命令见 `docs/pcb-from-netlist.md`）：
 
@@ -25,12 +25,12 @@ P2 第一版的板是「摆好 + 赋网 + 板框」，93 unconnected、35 cleara
 | 1. 放置考虑封装外形 | 已满足 | `pcbnew-build.py --repack`：copper_edge 30→0、silk_overlap 3→0；shorting 8→4，且源板本身 7 条（t5/t6 封装内部重叠），剩余是封装几何而非摆放 |
 | 2. 接上 KRT 布线 | 已满足 | 重排板 `routed 25` 网、`vias 170`、`open 0`、`open_nets []`，107.4 s |
 | 3. 子进程环境端到端 | 已接进入口（S255） | `design.ts` 新增 `DSH_ECAD_PCB_SOURCE=netlist` 分支：找图 → 导网表 → 建板 → KRT → 填铜；`node test/netlist-board-units.test.mjs` 4 条覆盖参数与解析。本会话 node `spawnSync` 恒 `EPERM`，真链路仍以手工命令为证 |
-| 4. 与 tscircuit 产物分区等价 | 未做 | 需要一次真实 design 流水线对照（引脚分区对账），不是脚本能替代的 |
+| 4. 与 tscircuit 产物分区等价 | 已满足（S256） | `scripts/pcb-partition.mjs` 比 `hardware/D_NFC.kicad_pcb`（tscircuit 产物）与网表建板：两侧 43 件 / 29 网 / 122 焊盘，`partitionDiff.ok = true` |
 
 还有一步不是条件但必须补：布线器只画 zone 边界不填铜，kicad-cli 会因此报 7 unconnected。新增 `scripts/pcbnew-fill.py` 补填铜后为 0；剩下的 1219 条是没写 `.kicad_dru` 的口径差，而设计流水线本来在布线前写规则（`design.ts:117`）。
 
 ## 还缺什么
 
-- **P3 默认切换**：分支已就位（S255），但默认仍是 tscircuit。切默认还差第 4 条对账，以及一次在插件运行时里的整套 `ecad_design` 跑通——本会话被 `EPERM` 挡住，只有手工链证据。
+- **P3 默认切换**：分支已就位、四个条件已满足，但默认仍是 tscircuit。切之前至少要拿一个真实工程在插件运行时里跑整套 `ecad_design`（本会话 `spawnSync` 恒 `EPERM`，只有手工链证据），并确认没有原理图的旧工程会得到清晰报错而不是空板。
 - **P4**：P3 绿之后连续若干次构建稳定，再删 `tsci.ts`/`runtime.ts`/`autobuild.ts` 的调用与 `circuit.json` 读取；删除清单见 `docs/tscircuit-audit.md` 第 5 节。
 - **第 4 条对账**：D_NFC 的网表分区已经等价（T2），但那是原理图 vs 原理图；tscircuit 产物 vs 网表建板的板级对账还没做。

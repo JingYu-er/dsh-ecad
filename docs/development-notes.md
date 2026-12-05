@@ -1,3 +1,10 @@
+### 二百五十五、条件四不是再跑一遍链，是换一个口径比（S256）
+
+判断/取证：P3 的第 4 条「与 tscircuit 产物分区等价」一直挂着，因为我一直想「再跑一次真实 design 流水线对照」。但 tscircuit 的产物本来就在盘上：`../hardware/D_NFC.kicad_pcb` 就是它生成的板子。缺的不是一次构建，而是一个不依赖网名的比较口径。
+
+改法：`scripts/pcb-partition.mjs` 用 `parsePcbText`（`src/engine/schematic/pcb.ts`，已跳过 `unconnected-*`）把两块板的焊盘按网聚成 `{pins}`，交给 `partitionDiff`（`src/engine/schematic/netlist.ts`）按二部图连通簇比。实测：tscircuit 板与网表建板都是 43 件 / 29 网 / 122 焊盘，`ok = true`。焊盘 122 与建板报告的 `padsAssigned 126` 差 4，是 `J4.MP` 与 `unconnected-*` 被两侧同一规则跳过——差异出在统计口径，不在连接。
+
+教训：验收条件里的「对照」不一定是「再执行一次」，也可以是「拿已有产物换一个更宽容的口径比」。前提是口径要写清楚（这里：忽略网名、忽略虚拟器件、忽略无网盘），否则等价容易被读成「看起来差不多」。
 ### 二百五十四、开关先落地，默认后切：P3 集成不是「换个函数」（S255）
 
 判断/取证：S254 证明了「网表 → 建板 → 布线 → 填铜」这条链能得到 0 open、0 unconnected，但它仍然是三个手工脚本。真实入口 `runEcadDesign` 只认 `runTsciBuild`（`src/engine/ecad/design.ts:93`），所以对使用者来说这条路等于不存在。P3 要做的不是再写一遍链，而是让它和旧路**共享后处理**：DRC、ERC、布线、对账、导出都只认 `kicadDir` 里的 `.kicad_sch` 与 `.kicad_pcb`，只要两条路都归一到这两个文件名，后面的代码一行都不用改。
