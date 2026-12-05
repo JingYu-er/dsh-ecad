@@ -37,6 +37,18 @@ import { fileURLToPath } from "node:url";
   }
 }
 
+// lib/client.js 是 scripts/copy-client.mjs 的字节级复制产物，不是 tsc 输出（改 client/ 后只跑 tsc
+// 会漏掉它）。漏了本地一路绿灯，只有 CI 报 "lib/ is stale" 才暴露；这里提前拦住。
+{
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  const src = path.join(root, "client", "client.js");
+  const built = path.join(root, "lib", "client.js");
+  if (fs.existsSync(src) && fs.existsSync(built) && !fs.readFileSync(src).equals(fs.readFileSync(built))) {
+    console.error("[fail] client/client.js 与 lib/client.js 不一致：跑 node scripts/copy-client.mjs 后把两者一起提交（CI 会判 lib/ is stale）。");
+    process.exitCode = 1;
+  }
+}
+
 const suites = [
   "artifacts-units.test.mjs",
   "client-debug-units.test.mjs",

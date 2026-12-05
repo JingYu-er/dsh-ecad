@@ -250,9 +250,11 @@ def kicad_version(kicad):
 def no_board(kicad, version, exc):
     """取不到可操作的文档时说什么。
 
-    kipy 的 get_board() 内部就是 GetOpenDocuments；这条命令在部分版本里没有
-    handler（10.0.7 上 GetDocumentModifiedState 同样缺失），失败信息只有一句
-    no handler，分不清「没开编辑器」还是「这版没实现」——所以把版本和结论都带上。
+    kipy 的 get_board() 内部就是 GetOpenDocuments。这条命令由编辑器窗口**动态注册**
+    （KiCad 项目管理器不提供；kicad-dev-docs 原话是 request handlers are dynamically
+    registered and so can be attached to specific frames），所以 no handler 最常见的
+    含义是「KiCad 在跑，但没有 PCB 编辑器在服务它」，而不是「这版没实现」。失败信息
+    只有一句 no handler，容易被误读成版本问题——这里把版本和下一步动作都带上。
     """
     name = type(exc).__name__
     text = str(exc)
@@ -266,8 +268,9 @@ def no_board(kicad, version, exc):
             message=(
                 "KiCad IPC 可达（版本 " + (version or "未知") + "），但取不到可操作的 PCB 文档："
                 + name + ": " + text + "。"
-                + "若板子确实已在 PCB 编辑器中打开，说明这版 KiCad 没注册该命令（10.0.7 已知缺 GetDocumentModifiedState），"
-                + "改用文件级工具：stm32_pcb_3d / stm32_ecad_check / stm32_pcb_render。"
+                + "这条命令由 PCB 编辑器窗口注册，KiCad 项目管理器不提供服务：用 open:true 让工具自己打开板子，"
+                + "或先在 KiCad 里打开目标板再重试；若目标板确已在编辑器里打开仍报此错，改用文件级工具："
+                + "stm32_pcb_3d / stm32_ecad_check / stm32_pcb_render。"
             ),
         )
     return emit(False, kind="INTERNAL", message=name + ": " + text)

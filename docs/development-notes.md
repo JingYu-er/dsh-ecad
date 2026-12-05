@@ -9,6 +9,19 @@
 证据：`npx tsc -p tsconfig.json` exit 0；`node test/ipc-script-units.test.mjs` 3/3；全量 52 套件 0 失败；导出的脚本经 KiCad 自带 `python -m py_compile` 通过。
 
 
+### 二百六十七、no handler 不是「这版没这条命令」，是「没有编辑器窗口在服务它」（S274）
+
+判断：S272 把 IPC 的第一句失败改成了人话，但里面写死了一句结论——「若板子确实已在 PCB 编辑器中打开，说明这版 KiCad 没注册该命令」。查证下来这句是错的。`GetOpenDocuments` 早就存在，2025-05 的 MR !2250（标题「Add ability to handle GetOpenDocuments to schematic」，fixes #20925）把 `handleGetOpenDocuments` 提到父类，schematic 与 PCB 窗口都暴露它；kicad-dev-docs 的原话是 *request handlers are dynamically registered and so can be attached to specific frames*。所以 `no handler` 的真实含义是「连上了 KiCad 主进程，但当前没有编辑器窗口在服务这条请求」——项目管理器不提供。把它说成版本缺陷，会让人去折腾升级。
+
+改法：`ipc-script.ts` 的 `no_board()` 只保留事实与可执行动作——版本、原话、下一步（用 `open:true` 让工具自己开板，或先在 KiCad 里打开目标板；若确已打开仍报此错，再退到文件级工具）。注释里补上「动态注册」这句原话，免得下次又被 no handler 带偏成版本问题。
+
+顺带：`test/run-units.mjs` 加一条 client↔lib 字节一致性守卫。`lib/client.js` 是 `scripts/copy-client.mjs` 的字节级复制产物、不是 tsc 输出，改 `client/` 后只跑 tsc 会漏；以前只有 CI 的「lib/ is stale」能抓到，现在本地跑单测就红，并直接提示该跑哪条命令。
+
+教训：**错误文案里的因果推断，没查证就不要写死。**「no handler」是一句事实，把它翻译成「这版没实现」是我的推断；推断一旦进了面向用户的字符串，就变成会误导人的权威结论。要么只写事实 + 可执行的下一步，要么先把上游源码 / MR / 文档查清楚再写。
+
+证据：GitLab MR !2250 描述与 #20925 正文；kicad-dev-docs「For KiCad Developers」原文；`node --check test/run-units.mjs` 通过；守卫在本仓库上 `equal=true`（两侧 261913 B）；`node test/bom-units.test.mjs` exit 0。全量 `run-units.mjs` 在我这条 shell 里跑不起来（`execFileSync` 被沙箱拦成 EPERM，每个套件 exit=-1 且输出为空），需要在插件宿主或本机终端跑一次。
+
+
 ### 二百六十五、面板事实源：从 circuit.json 到「原理图 + 网表」（S267）
 
 判断：建板默认来源切到原理图导网表之后，面板唯一的内容入口 `/ecad/bom` 仍写死读 `circuit.json`，于是「没跑 tscircuit」与「面板空白」被绑在一起。问题不在概览页（`/ecad` 的 latest 在网表建板下正常），而在 BOM 这一条读数据的路。
