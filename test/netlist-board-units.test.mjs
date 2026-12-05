@@ -8,9 +8,10 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { choosePcbSource } from "../lib/engine/ecad/design.js";
 import { buildBoardFromSchematic, exportSchematicNetlist, fillZones } from "../lib/engine/ecad/pcb/netlist-board.js";
 
 const FIXTURE = new URL("./fixtures/kicad-10-d-nfc/pcb-netlist.net", import.meta.url);
@@ -50,6 +51,23 @@ function toolchain() {
 function scratch() {
   return mkdtempSync(join(tmpdir(), "dsh-netlist-board-"));
 }
+
+
+test("来源选择：默认 tscircuit，netlist 强制，auto 看有没有原理图", () => {
+  const dir = scratch();
+  try {
+    const workspace = { root: dir, kicadDir: join(dir, "hardware", "kicad"), circuitDir: join(dir, "hardware", "circuit") };
+    assert.equal(choosePcbSource(workspace, undefined), "tscircuit");
+    assert.equal(choosePcbSource(workspace, ""), "tscircuit");
+    assert.equal(choosePcbSource(workspace, "auto"), "tscircuit");
+    assert.equal(choosePcbSource(workspace, "netlist"), "netlist");
+    assert.equal(choosePcbSource(workspace, "TSCIRCUIT"), "tscircuit");
+    mkdirSync(join(dir, "hardware"), { recursive: true });
+    writeFileSync(join(dir, "hardware", "D_NFC.kicad_sch"), "(kicad_sch)\n");
+    assert.equal(choosePcbSource(workspace, "auto"), "netlist");
+    assert.equal(choosePcbSource(workspace, "tscircuit"), "tscircuit");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test("导网表：按 kicad-cli 的参数顺序，输出缺失时报错", async () => {
   const dir = scratch();

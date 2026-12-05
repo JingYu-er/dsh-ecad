@@ -31,6 +31,6 @@ P2 第一版的板是「摆好 + 赋网 + 板框」，93 unconnected、35 cleara
 
 ## 还缺什么
 
-- **P3 默认切换**：分支已就位、四个条件已满足，但默认仍是 tscircuit。切之前至少要拿一个真实工程在插件运行时里跑整套 `ecad_design`（本会话 `spawnSync` 恒 `EPERM`，只有手工链证据），并确认没有原理图的旧工程会得到清晰报错而不是空板。
+- **P3 默认切换**：分支已就位、四个条件已满足，`DSH_ECAD_PCB_SOURCE=auto` 可按工程自动选路（`choosePcbSource`），但**默认仍是 tscircuit**。切之前至少要拿一个真实工程在插件运行时里跑整套 `ecad_design`（本会话 `spawnSync` 恒 `EPERM`，只有手工链证据），并确认没有原理图的旧工程会得到清晰报错而不是空板。
 - **P4**：P3 绿之后连续若干次构建稳定，再删 `tsci.ts`/`runtime.ts`/`autobuild.ts` 的调用与 `circuit.json` 读取；删除清单见 `docs/tscircuit-audit.md` 第 5 节。
 - **第 4 条对账**：D_NFC 的网表分区已经等价（T2），但那是原理图 vs 原理图；tscircuit 产物 vs 网表建板的板级对账还没做。

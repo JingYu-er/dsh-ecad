@@ -101,6 +101,8 @@ P2 的第一版把 plan 坐标直接落到板上：按位号前缀分行，对 3
 # 默认：tscircuit 生成原理图与 PCB（旧路）
 # 网表建板：从 hardware/schematic/*.kicad_sch 出发
 DSH_ECAD_PCB_SOURCE=netlist
+# 自动：有原理图就走网表，没有则回退 tscircuit
+DSH_ECAD_PCB_SOURCE=auto
 ```
 
 走网表路时，`design.ts` 做四件事，之后的所有步骤（DRC、ERC、布线、对账、导出）两条路共用：
