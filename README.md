@@ -222,3 +222,5 @@ tscircuit、poppler）各自保留其许可证。
 - [开发笔记](docs/development-notes.md)（硬件侧条目 S90 起；S1–S89 属于拆分前的固件侧）
 - [原理图流水线](docs/schematic-pipeline.md)（读图 → 网表 → 重画 → 体检）
 - [tscircuit 依赖审计](docs/tscircuit-audit.md)（哪些地方还挂着它、按阶段怎么摘）
+- [从网表建板](docs/pcb-from-netlist.md)（T7 P2 实验：kicad-cli 网表 → pcbnew 落封装/赋网络/板框）
+- [D_NFC 封装覆盖](docs/pcb-footprint-coverage.md)（官方库命中 12/15，缺的 3 个靠旧板内嵌封装兜底）

@@ -9300,6 +9300,16 @@ v0.1.7（2026-11-12）之后仓库里积了 100 个提交、S1–S89 一整条�
 - 验证：`test/ecad-autobuild-units.test.mjs` 7 条（运行时目录优先级、就绪判定与 ask 提示、目录联接、安装模式解析、脏判定三种、自动构建决策三种拒绝理由、状态文件往返 + 缺依赖不跑）；全量 **88 套件 / 1210 pass / 0 fail**、ACCEPTANCE OK、包体 2101.6 KB / 338 文件 / 解包 16245.3 KB。
 - 教训：**能共用的不要按工程复制，能自己判断的不要让人记**。前者是 730 MB 的账，后者是「改完记得点构建」的账；两笔账都该由代码记住。
 
+### 一百四十四、从网表直接建板：T7 的 P2 不是设想，是能跑的实验（S136）
+
+- 背景：`docs/pcb-detach-audit.md` 把「去 tscircuit」拆成四阶段，其中 P2（新增 `buildPcbFromNetlist`，kicad-cli 网表 + pcbnew 建板）此前只有推断。这一步把它做成可复现的实验，默认构建路径一行没动。
+- 三段链路：`src/engine/ecad/pcb/board-plan.ts`（纯函数：`parseKicadNetlist` → `planBoard`，拆 `Lib:Name`、按位号前缀分行、估板框、缺封装进 `skipped`）→ `scripts/pcbnew-build.py`（只读 plan、只写 `.kicad_pcb`）→ `scripts/pcb-from-netlist.mjs`（CLI，node 内子进程 EPERM 时退出码 3 并打印手工命令）。
+- 实测（D_NFC 网表 43 器件 / 33 网络 / 123 引脚）：纯官方库落 37 件、跳 6 件；加 `--embedded D_NFC.kicad_pcb` 从旧板克隆自定义封装后 **43/43、33 网络、0 跳过、赋网 126 个焊盘**，板框 120×125 mm @ (10,10)，kicad-cli DRC 与 `pcb render` 都能打开。
+- 封装覆盖不是「官方库够」：`docs/pcb-footprint-coverage.md` 实测 15 个唯一封装只有 12 个在 KiCad 10 官方库（位号级 37/43），缺的 `WLCSP-6…反向`、`nfc_coil`、`1_other` 必须从旧板内嵌封装取；依赖全局 `fp-lib-table` 跨机器会失配，所以兜底走板文件。
+- pcbnew 10.0.7 三个坑：对不存在的封装名调 `FootprintLoad` 会挂住（先探测 `.kicad_mod`）、`SaveBoard` 覆写已存在文件会挂住（写 `*.building` 再 `os.replace`）、`Duplicate(False)` 返回 BOARD_ITEM 代理要先 Cast。
+- 为什么还不切默认（P3）：建出来的板是「摆好 + 赋网 + 板框」，DRC 里 93 unconnected（未布线 ratsnest）、35 clearance、8 shorting（占位网格不看外形，线圈重叠）——完整性成立，可制造性不成立。切默认的前提是布线/间距策略，不是文件能打开。
+- 验证：`npx tsc -p tsconfig.json` 0；`test/board-plan-units.test.mjs` 6/6；python 重建 43 件、`kicad-cli pcb drc --severity-all` 可跑、`pcb export svg` 与 `pcb render` 出图。
+- 教训：**「能打开」只是第一层验收**。文件合法、器件齐、网络对，都不能替代可制造性判据；实验的价值在于把「推断」变成「有数字」，也在于明确它还不够格当默认。
 ### 一百四十三、构建自动跑、焊盘默认合并、原理图侧也有了一键评审（S135）
 
 - 用户反馈的原话：「构建也自动吧，焊盘合并默认开，同时把原理图侧缺的也补上。」

@@ -181,3 +181,5 @@ keep their own licenses.
 - [Development notes](docs/development-notes.md)
 - [Schematic pipeline](docs/schematic-pipeline.md) (read → netlist → re-draw → gate)
 - [tscircuit dependency audit](docs/tscircuit-audit.md)
+- [PCB from netlist](docs/pcb-from-netlist.md) (T7 P2 experiment: kicad-cli netlist → pcbnew footprints/nets/outline)
+- [D_NFC footprint coverage](docs/pcb-footprint-coverage.md) (12/15 in official libs; the rest reused from the old board's embedded footprints)

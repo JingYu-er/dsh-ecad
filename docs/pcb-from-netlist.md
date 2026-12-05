@@ -1,0 +1,151 @@
+# 从网表建一块 KiCad 板（P2 实验）
+
+结论：**能建，且能自足建全**。kicad-cli 导出的网表可以稳定转成一块 KiCad 10.0.7 能打开、能跑 DRC、
+能渲染的 `.kicad_pcb`（摆放 + 赋网络 + 板框，不布线）。只用官方库时夹具 43 件落 37 件；加
+`--embedded <旧板>` 后从已有板克隆缺库封装，**43/43 全落位、0 跳过、33 网络**。未布线的 ratsnest
+与占位摆放造成的重叠/越边 DRC 是预期行为，不是建板失败。
+
+## 数据链
+
+```
+kicad-cli sch export netlist  →  .net
+        │  parseKicadNetlist()   （手写 s-expr 解析，纯函数）
+        ▼
+  PcbNetlist { parts, nets }
+        │  planBoard()           （纯函数：拆封装、估板框、按位号前缀分行摆放）
+        ▼
+  plan.json  ──►  scripts/pcbnew-build.py（pcbnew 10.0.7）──►  *.kicad_pcb
+                        ▲
+                        └── --embedded <已有板.kicad_pcb>（库缺封装时按位号克隆）
+```
+
+纯函数与落板分离的理由：plan.json 是「这颗件为什么在这个坐标」的唯一证据，可单测、可 diff；
+python 那步只做机械翻译，任何一颗封装缺失都只跳过它自己（或走 embedded 兜底），不让整块板建不出来。
+`--embedded` 是跨机器兜底：自定义库（`1_other`、`1_nfc_coil`）通常只存在于原工程，网表里带不出来。
+
+## 实测数字（2026-12-05，KiCad 10.0.7 / pcbnew 10.0.7-16-g9394981f2e）
+
+解析（test/board-plan-units.test.mjs 断言）：器件 43 / 网络 33 / 引脚 123；43 个封装全带 `Lib:` 前缀。
+
+规划（plan.json，netlist `pcb-netlist.net`）：components 43、nets 33、skipped 0、
+board 120 x 125 mm（取整到 5 mm）、origin (10, 10)、overflow true（面积估值小于实际排布，已按排布放大，
+不丢件）、angle 全 0（网表无旋转信息）。
+
+落板（同一份 plan.json，两种模式）：
+
+| 项 | 库模式 | 自足模式（`--embedded D_NFC.kicad_pcb`） |
+| --- | --- | --- |
+| 摆放器件 | 37 | **43** |
+| 其中来自封装库 | 37 | 37 |
+| 其中来自旧板克隆 | 0 | **6**（J1、t5、t6、U19、U20、U21） |
+| 跳过器件 | 6 | **0** |
+| 建成网络 | 30 | **33** |
+| 赋网焊盘 | 104 | **126**（多 pad 同号，故大于 123 引脚） |
+| 无编号焊盘 | — | 34（独立计数，不算漏网） |
+| 网表里有号却无网络 | `J4.MP`（两颗机械脚） | `J4.MP` |
+| 板文件 | 139,383 字节 | 202,156 字节 |
+
+库模式下 3 个网络（`unconnected-(U19/U20/U21-NC-PadB2)`）只挂在被跳过的 U19-U21 上，自足模式全部建成。
+
+DRC（`kicad-cli pcb drc --severity-all`，退出码 0；两模式对照）：
+
+| 规则 | 库模式 | 自足模式 | 说明 |
+| --- | --- | --- | --- |
+| 违规合计 | 14 | 82 | |
+| `[unconnected_items]` | 74 | 93 | 未布线必然的 ratsnest，不算失败 |
+| `[clearance]` | 14 | 35 | 均为 0.2000 vs 实际 0.1800，来自 0201/0402 封装的 local override |
+| `[copper_edge_clearance]` | 0 | 30 | t5/t6 线圈铜越出 Edge.Cuts |
+| `[shorting_items]` | 0 | 8 | t5/t6 的 `<no net>` PTH 焊盘/铜段互相压住 |
+| `[silk_overlap]` / `[silk_edge_clearance]` | 0 / 0 | 3 / 1 | 丝印压件/压边 |
+| `[lib_footprint_issues]` / `[footprint]` | 0 / 0 | 3 / 2 | 克隆件继承了旧板的库链接差异 |
+
+**为什么自足模式 DRC 更差（如实记录）**：占位网格只按「器件数量 × 单件占位面积」估板框，不看封装实际外形。
+t5/t6 是 NFC 线圈，被排到板底后与 U17/U18 重叠并越出板边——`shorting_items` 全部来自它们，
+`copper_edge_clearance` 来自线圈铜越边。所以 43/43 是**文件完整性**的胜利，不是可制造性；
+要真可用，下一步得接布局引擎（去耦距离、差分、板边避让）而不是继续修占位算法。
+
+渲染证明能打开：`pcb render` 出 1568x872 PNG（43 件含 J4 USB、J6 4pin、U19-U21 WLCSP、底部 t5/t6 线圈），
+`pcb export svg` 出 189,235 字节矢量图。注意 SVG **必须**带 `--layers`，否则报「至少要指定一层」退出 1。
+
+## 已知限制
+
+1. **未布线**：只到「摆放 + 网络 + 板框」。93 个未连接项就是这么来的，后续人工布线或接布线引擎。
+2. **封装缺失的两种结局**：默认进 skipped 并在 stderr 说明缺哪个库/文件；给了 `--embedded` 则按位号
+   从旧板克隆。没给旧板又缺库的件在板上「消失」，必须读 skipped 列表，别只看器件数。
+3. **克隆件几何来自旧板**：克隆的是旧板里那颗封装的现存几何（含 3D 模型链接、库链接）。
+   旧板与当前封装库版本不一致时，克隆件保留的是旧几何，不是「当前库的正确封装」。
+4. **角度恒 0**：KiCad 网表不携带旋转，落板后全部 0°，异形件/连接器需人工转。
+5. **摆放是工程占位，不是布局**：按位号前缀分组、每行 `ceil(sqrt(n))` 列、间距 5 mm、按前缀猜格子大小
+   （U 18x14、J 14x12、SW 12x10、其余 8x6）。够 DRC 与目视，不满足电气布局。
+6. **板框是估的**：`sqrt(件数 * 143mm² * 2.2)` 取整到 5 mm，与最小 60x50 取大，再和实际排布取大；
+   夹具 overflow=true 说明估值小于排布，此时以排布为准（代价是线圈越边）。
+7. **路径偏差**：任务书写 `src/engine/pcb/board-plan.ts`，该父目录不存在（`ops_write_file` 返回
+   NOT_FOUND），仓库既有 PCB 代码与审计文档 P2 条目都指向 `src/engine/ecad/pcb/`。实际落在
+   `src/engine/ecad/pcb/board-plan.ts`，CLI/单测按 `../lib/engine/ecad/pcb/board-plan.js` 引用。
+8. **node 不能 spawn 子进程**（本会话沙箱 EPERM）：`scripts/pcb-from-netlist.mjs` 打印可手工粘贴的命令
+   并以**退出码 3** 退出，与真正建板失败（1/2）区分；plan.json 此时已写出，手工接着跑即可。
+
+## pcbnew 10.0.7 上踩到的三个坑（都已在脚本里处理）
+
+1. **对不存在的封装名调 `FootprintLoad` 会挂住**（不是返回 None）：实测超过 120 s 不返回，还会打印
+   `'NoneType' object has no attribute 'FootprintLoad'`。脚本先判断 `<Lib>.pretty/<Name>.kicad_mod`
+   是否存在，不存在直接进 skipped 或克隆分支。
+2. **`SaveBoard` 覆写已存在的文件会挂住**：同板写新路径 4 ms 返回，写已存在目标时 faulthandler 栈停在
+   `pcbnew.SaveBoard`，>120 s 不返回。解法：写同目录 `*.building` 临时文件再 `os.replace`；
+   第三个参数 `aSkipSettings` 传 `True`（默认 False 会去写工程级设置，对裸 board 无意义）。
+3. **`FOOTPRINT.Duplicate()` 要位置参数、且返回的是 BOARD_ITEM 代理**：`Duplicate()` 报
+   `TypeError: missing 1 required positional argument: 'addToParentGroup'`；`Duplicate(False)` 能复制，
+   但 `GetReference()` 报 `AttributeError: 'BOARD_ITEM' object has no attribute 'GetReference'`
+   （`Clone()` 同样返回 EDA_ITEM）。可用路径：优先 `pcbnew.Cast_to_FOOTPRINT(item)` 再 `board.Add`；
+   cast 不可用则 `board.Add(item)` 后从 `board.GetFootprints()` 取回强类型对象。注意必须同时持有源板
+   对象（boards 列表），否则代理指向已被回收的板。
+
+## 证据命令（按顺序可复现）
+
+```bash
+cd D:/JingYu/Desktop/c8t6_vscode_test/demo/dsh-ecad
+
+# 1) 类型与单测
+npx tsc -p tsconfig.json
+node test/board-plan-units.test.mjs
+
+# 2) 网表 → plan.json（沙箱里 node spawn 会 EPERM，退出码 3，但 plan.json 已写出）
+node scripts/pcb-from-netlist.mjs \
+  --net test/fixtures/kicad-10-d-nfc/pcb-netlist.net \
+  --out .out/p2-embedded/run --keep-plan
+
+# 3) plan.json → .kicad_pcb（必须手工跑 python；--embedded 让 43/43 全落位）
+"D:/app/KiCad/10.0/bin/python.exe" scripts/pcbnew-build.py \
+  .out/p2-embedded/run/plan.json .out/p2-embedded/run2/board.kicad_pcb \
+  --embedded "D:/JingYu/Desktop/c8t6_vscode_test/demo/hardware/D_NFC.kicad_pcb"
+
+# 4) 证明 KiCad 能打开（svg 必须给 --layers）
+"D:/app/KiCad/10.0/bin/kicad-cli.exe" pcb drc --severity-all --format report \
+  --output .out/p2-embedded/run2/drc.rpt .out/p2-embedded/run2/board.kicad_pcb
+"D:/app/KiCad/10.0/bin/kicad-cli.exe" pcb export svg \
+  --layers "F.Cu,B.Cu,F.Silkscreen,Edge.Cuts" \
+  --output .out/p2-embedded/run2/board.svg .out/p2-embedded/run2/board.kicad_pcb
+"D:/app/KiCad/10.0/bin/kicad-cli.exe" pcb render --side top \
+  --output .out/p2-embedded/run2/board-top.png .out/p2-embedded/run2/board.kicad_pcb
+```
+
+实测输出（关键行）：
+
+```
+[pcbnew-build] 完成：placed 43（库 37 / embedded 6），网络 33，跳过 0
+发现 82 条违规项
+发现 93 个未连接的项目
+已绘制到 '.out\p2-embedded\run2\board.svg'。
+成功创建 3D 渲染图像
+```
+
+kicad-cli 会刷 `Can't create registry key 'HKCU\\Software\\kicad-cli'`（沙箱不允许写注册表），
+不影响 DRC/导出结果，退出码仍为 0。
+
+## 文件
+
+- `src/engine/ecad/pcb/board-plan.ts`：解析 + 规划，纯函数，不碰文件/子进程
+- `test/board-plan-units.test.mjs`：夹具计数、Lib:Name 拆分、确定性、skipped、板框下限
+- `scripts/pcbnew-build.py`：只读 plan.json、只写 .kicad_pcb（FootprintLoad/NETINFO_ITEM/Edge.Cuts，
+  支持 `--embedded` 克隆、缺封装不整体崩）
+- `scripts/pcb-from-netlist.mjs`：CLI（`--net/--out/--python/--embedded/--keep-plan`），EPERM 时退出码 3
