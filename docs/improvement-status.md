@@ -1,4 +1,4 @@
-# 原理图 / PCB 改进计划状态（截至 S281）
+# 原理图 / PCB 改进计划状态（截至 S282）
 
 这份文档回答一件事：`01-六阶段` 与 `T0–T7` 里，哪些已经落地并有验收证据，哪些还没做、缺的是什么。结论只引用仓库里能复跑的命令与数字，不写「应该可以」。
 
@@ -26,6 +26,7 @@
 | source 直出原理图（S280） | `src/engine/schematic/source.ts`（模型 + 22 条自检 + `sourceToEmitModel`）、`source-pipeline.ts`（gate + 端点对账）、`ecad/pcb/source-board.ts`（模型 → 摆放输入）、`tools/sch-emit.ts`（`ecad_sch_emit`）、`design.ts` 的 source 前置分支与 `designRequiresRuntime`、`ecad_init` 的 source 口径 | `node test/run-units.mjs` 375 条全绿；新增 `source-emit-units` 7 / `source-pipeline-units` 3 / `pcb-source-units` 9；夹具 5 器件 6 网出图后 kicad-cli 网表端点集合与源完全相等；CLI 重跑逐字节一致 |
 | 出图用例自带符号夹具（S281） | `test/fixtures/symbols/` 自带 `Device.kicad_sym`（R/C）与 `Connector_Generic.kicad_sym`（Conn_01x04），`source-pipeline-units` 把 `KICAD_SYMBOL_DIR` 指过去、`ECAD_SYMBOL_SUBSET` 指空 | `env -u KICAD_SYMBOL_DIR -u ECAD_SYMBOL_SUBSET node test/source-pipeline-units.test.mjs` 3 条全过（模拟无 KiCad 的 CI）；全量 464 条全绿（撤下 6 个依赖本机 KiCad 的套件后） |
 | 测试登记表补齐（S281） | `test/run-units.mjs` 的 `suites` 补登 20 个原理图引擎套件（原先 36/56），`parseCounts` 支持 `pass N / fail M` 反向格式 | `node test/run-units.mjs` → **TOTAL pass=464 fail=0**（原 375 只是登记过的部分；`emit-units` / `emit-pages-units` / `sch-redraw-tool` / `symbol-map-units` / `symbol-library-units` / `vendor-builder-units` 依赖本机 KiCad 库，已撤回待自带夹具） |
+| 英文 README 对齐（S282） | `README_EN.md` 重写为与 `README.md` 同一事实：路线 A（`source.project.json` → `ecad_sch_emit` → `ecad_design`）与旧路 B 并列表；工具数 54 → 56（补 `ecad_sch_emit`）；依赖表/配置表/目录树把 tscircuit 标成 legacy | `grep -c 'ecad_'` 两侧同为 56 个名字且 `zh − en = ∅`；`grep -n tscircuit README_EN.md` 每处都是 legacy / optional / shared runtime 语义 |
 | 事件流认新前缀（S277） | `tool-events.ts` 的 `TOOL_EVENT_PREFIXES`（`ecad_` 与 `stm32_`） | `node test/event-bus-units.test.mjs` 16 条 |
 | IPC `no handler` 文案按实测改写（S277） | `ipc-script.ts` 的 `no_board()`：板子开着也报同一句 → 写清「这一版不提供」，不写推断 | `node test/ipc-script-units.test.mjs` 3 条（多一条断言） |
 
