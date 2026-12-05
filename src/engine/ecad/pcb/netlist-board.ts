@@ -32,6 +32,8 @@ export interface NetlistBoardRequest {
   readonly outPcb: string;
   /** 旧板文件：库缺封装时按位号克隆，跨机器不依赖 fp-lib-table。 */
   readonly embeddedBoards?: readonly string[];
+  /** 旧板文件：沿用其摆放（位置/角度/正反面），让切来源不改变布局；缺省按封装外形重排。 */
+  readonly placementFrom?: string;
   readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
 }
@@ -131,7 +133,9 @@ export async function buildBoardFromSchematic(request: NetlistBoardRequest): Pro
     request.outPcb,
     "--footprints",
     request.toolchain.footprintDir,
-    "--repack",
+    ...(request.placementFrom === undefined || request.placementFrom === ""
+      ? ["--repack"]
+      : ["--placement-from", request.placementFrom]),
   ];
   // 旧板按位号兜底：官方库没有的自定义封装只能从已存在的板子里克隆。
   for (const board of request.embeddedBoards ?? []) {

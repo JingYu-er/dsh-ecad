@@ -207,3 +207,33 @@ kicad-cli 会刷 `Can't create registry key 'HKCU\\Software\\kicad-cli'`（沙�
 - `scripts/pcbnew-build.py`：只读 plan.json、只写 .kicad_pcb（FootprintLoad/NETINFO_ITEM/Edge.Cuts，
   支持 `--embedded` 克隆、缺封装不整体崩）
 - `scripts/pcb-from-netlist.mjs`：CLI（`--net/--out/--python/--embedded/--keep-plan`），EPERM 时退出码 3
+
+## 摆放与板框沿用（S260）
+
+改用网表建板时最容易被忽略的损失不是功能，是**布局**：plan 的坐标按位号前缀分行估，
+只适合没有布局信息的工程；真实工程里 tscircuit 产出的板子已经摆好，换后端不该换板。
+
+`pcbnew-build.py --placement-from OLD_BOARD` 解决这件事：
+
+- 逐位号沿用旧板的位置、角度、正反面（`SetPosition` / `SetOrientationDegrees` / `Flip`）
+- **板框直接搬旧板的 Edge.Cuts**，不按元件外形拟合——板框是机械约束，不是布局
+- 只搬摆放，不搬走线与铺铜：布线仍由流水线重跑，否则等于绕过了重布线
+- `--repack` 与它互斥：同时给时重排优先，并打印警告
+
+实测（`tmp/p3-place`，旧板 `../hardware/D_NFC.kicad_pcb`）：
+
+```
+[pcbnew-build] 沿用旧板框 76.05x39.55 mm
+[pcbnew-build] 复用摆放：43 件（旧板 D:\...\hardware\D_NFC.kicad_pcb）
+[pcbnew-build] 完成：placed 43（库 37 / embedded 6），网络 33，跳过 0
+POSITIONS same=43 diff=0 missing=0 worst_mm=0.0000
+分区等价：两侧连通簇完全一致（与网名无关）
+```
+
+DRC 的 137 条（shorting 7 / courtyards_overlap 6 / silk_overlap 40 …）与源板同类：
+t5/t6 自定义线圈封装内部盘重叠是封装几何问题，不是这次建板引入的；93 unconnected 是
+「有网络无走线」的必然结果——这个模式明确不搬走线。
+
+设计流水线已接上：`design.ts` 在网表路里把旧板候选的第一份同时传给 `--embedded` 与
+`--placement-from`。也就是说，只要工程里有上一版板子，切来源时布局与板框原样保留。
+

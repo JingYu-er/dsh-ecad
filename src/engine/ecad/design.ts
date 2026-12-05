@@ -156,12 +156,15 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
     schematicFile = join(kicadDir, basename(source));
     if (source !== schematicFile) copyFileSync(source, schematicFile);
     pcbFile = schematicFile.replace(/\.kicad_sch$/u, ".kicad_pcb");
+    const existingBoards = embeddedCandidates(workspace, pcbFile);
     const made = await buildBoardFromSchematic({
       subprocess,
       toolchain,
       schematicFile,
       outPcb: pcbFile,
-      embeddedBoards: embeddedCandidates(workspace, pcbFile),
+      embeddedBoards: existingBoards,
+      // 有旧板就沿用它的摆放：切来源只换建板方式，不该连布局一起换（S260）。
+      ...(existingBoards[0] === undefined ? {} : { placementFrom: existingBoards[0] }),
       ...(request.signal === undefined ? {} : { signal: request.signal }),
     });
     notes.push(...made.notes);

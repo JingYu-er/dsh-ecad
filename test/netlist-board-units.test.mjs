@@ -151,6 +151,38 @@ test("建板：kicad-cli 写网表、pcbnew 写板与 PCB_REPORT，结果按报�
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+
+
+test("建板：给了旧板摆放就沿用摆放，不再按外形重排", async () => {
+  const dir = scratch();
+  try {
+    const pcbFile = join(dir, "board.kicad_pcb");
+    writeFileSync(join(dir, "board.kicad_sch"), "(kicad_sch)\n");
+    const oldBoard = join(dir, "old.kicad_pcb");
+    writeFileSync(oldBoard, "(kicad_pcb)\n");
+    const netlistText = readFileSync(FIXTURE, "utf8");
+    const fake = fakeSubprocess((spec) => {
+      if (spec.argv[1] === "sch") { writeFileSync(spec.argv[5], netlistText, "utf8"); return {}; }
+      writeFileSync(spec.argv[3], "(kicad_pcb)\n", "utf8");
+      return { stdout: "PCB_REPORT " + JSON.stringify({ placed: 43, nets: 33, padsAssigned: 126, skipped: [], board: {} }) + "\n" };
+    });
+    const report = await buildBoardFromSchematic({
+      subprocess: fake, toolchain: toolchain(),
+      schematicFile: join(dir, "board.kicad_sch"),
+      outPcb: pcbFile,
+      embeddedBoards: [oldBoard],
+      placementFrom: oldBoard,
+    });
+    assert.equal(report.ok, true, report.error);
+    const build = fake.calls[1];
+    assert.equal(build.argv.includes("--repack"), false, "沿用摆放时不能重排，否则位置还是被改掉");
+    const at = build.argv.indexOf("--placement-from");
+    assert.ok(at > 0);
+    assert.equal(build.argv[at + 1], oldBoard);
+    // 同一份旧板同时作为封装兜底与摆放来源：两条参数都该在，职责不同。
+    assert.ok(build.argv.includes("--embedded"));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 test("建板：pcbnew 起不来时给出原因，不返回半成品", async () => {
   const dir = scratch();
   try {

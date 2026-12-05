@@ -10,7 +10,7 @@ pcbnew 能做。本脚本只读 plan.json，只写目标 .kicad_pcb，不碰其�
 
 用法：
   python pcbnew-build.py plan.json out.kicad_pcb \
-      [--footprints DIR] [--embedded OLD_BOARD.kicad_pcb ...]
+      [--footprints DIR] [--embedded OLD_BOARD.kicad_pcb ...] [--placement-from OLD_BOARD]
 
 --embedded 是跨机器兜底：本机 KiCad 全局库里没有某个封装时，从一份已经存在、内嵌了
 这些封装的旧板文件里克隆原件。跨机器不能依赖 fp-lib-table，但旧板文件是可携带的。
@@ -219,6 +219,87 @@ def load_embedded(paths):
     return by_ref, info, boards
 
 
+# --------------------------------------------------------------------------- #
+# 摆放复用（--placement-from）：沿用旧板上每个位号的位置、角度与正反面
+# --------------------------------------------------------------------------- #
+def fit_outline(board, margin_mm: float = 5.0) -> dict:
+    """按现有封装的实际外形重画板框；复用摆放后板框必须跟着新位置走。"""
+    left = top = float("inf")
+    right = bottom = float("-inf")
+    for fp in board.GetFootprints():
+        box = fp.GetBoundingBox(False, False)
+        left = min(left, pcbnew.ToMM(box.GetLeft()))
+        top = min(top, pcbnew.ToMM(box.GetTop()))
+        right = max(right, pcbnew.ToMM(box.GetRight()))
+        bottom = max(bottom, pcbnew.ToMM(box.GetBottom()))
+    if not (right > left and bottom > top):
+        return {}
+    for item in list(board.GetDrawings()):
+        if item.GetLayer() == pcbnew.Edge_Cuts:
+            board.Remove(item)
+    spec = {
+        "originMm": [round(left - margin_mm, 3), round(top - margin_mm, 3)],
+        "widthMm": round(right - left + 2 * margin_mm, 3),
+        "heightMm": round(bottom - top + 2 * margin_mm, 3),
+    }
+    add_outline(board, spec)
+    return spec
+
+
+def copy_outline(board, source) -> dict | None:
+    """直接搬旧板的 Edge.Cuts：摆放沿用了，机械尺寸也该沿用，不能按元件外形缩。
+
+    板框决定外壳与接口位置，属于机械约束，不属于「布局可以重排」的部分。
+    旧板没有 Edge.Cuts 时返回 None，由调用方退回按外形拟合。
+    """
+    shapes = [item for item in source.GetDrawings() if item.GetLayer() == pcbnew.Edge_Cuts]
+    if not shapes:
+        return None
+    for item in list(board.GetDrawings()):
+        if item.GetLayer() == pcbnew.Edge_Cuts:
+            board.Remove(item)
+    for item in shapes:
+        board.Add(item.Duplicate())
+    box = shapes[0].GetBoundingBox()
+    for item in shapes[1:]:
+        box.Merge(item.GetBoundingBox())
+    spec = {
+        "originMm": [round(pcbnew.ToMM(box.GetLeft()), 3), round(pcbnew.ToMM(box.GetTop()), 3)],
+        "widthMm": round(pcbnew.ToMM(box.GetWidth()), 3),
+        "heightMm": round(pcbnew.ToMM(box.GetHeight()), 3),
+    }
+    log(f"沿用旧板框 {spec['widthMm']}x{spec['heightMm']} mm")
+    return spec
+
+def apply_placement(board, source_path: str, margin_mm: float = 5.0) -> dict:
+    """把旧板的摆放搬过来，解决「改用网表建板就丢掉设计师布局」的问题。
+
+    为什么需要：plan 的坐标是按位号前缀分行估的，只适合没有布局信息的工程。
+    真实工程里 tscircuit 产出的板子已经摆好，切来源时位置必须原样保留，
+    否则「换个后端」会变成「换一块板」。这里只搬摆放，不搬走线与铺铜。
+    """
+    source = pcbnew.LoadBoard(os.path.abspath(source_path))
+    wanted = {}
+    for fp in source.GetFootprints():
+        ref = fp.GetReference()
+        if ref:
+            wanted[ref] = (fp.GetPosition(), fp.GetOrientationDegrees(), fp.IsFlipped())
+    reused = 0
+    for fp in board.GetFootprints():
+        item = wanted.get(fp.GetReference())
+        if item is None:
+            continue
+        position, angle, flipped = item
+        if bool(fp.IsFlipped()) != bool(flipped):
+            fp.Flip(fp.GetPosition(), False)
+        fp.SetOrientationDegrees(angle)
+        fp.SetPosition(position)
+        reused += 1
+    spec = copy_outline(board, source)
+    if spec is None:
+        spec = fit_outline(board, margin_mm)
+    return {"source": os.path.abspath(source_path), "reused": reused, "parts": len(wanted), "outline": spec}
+
 def clone_into(board, src_fp, comp):
     """从旧板克隆一个封装到新板。
 
@@ -334,6 +415,12 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--repack", action="store_true", help="按封装实际外形重排并放大板框（默认沿用 plan 坐标）")
     parser.add_argument("--repack-gap", type=float, default=2.5, help="重排间距 mm，默认 2.5")
+    parser.add_argument(
+        "--placement-from",
+        default=None,
+        metavar="BOARD",
+        help="旧板文件：沿用其中每个位号的位置/角度/正反面，并按实际外形重画板框",
+    )
     args = parser.parse_args(argv)
 
     with open(args.plan, "r", encoding="utf-8") as handle:
@@ -405,6 +492,16 @@ def main(argv=None) -> int:
         unnumbered_pads += unnumbered
         placed += 1
 
+    reuse = None
+    if args.placement_from:
+        if args.repack:
+            log("警告：--repack 会覆盖 --placement-from 的摆放，重排结果优先")
+        try:
+            reuse = apply_placement(board, args.placement_from, margin_mm=5.0)
+            log(f"复用摆放：{reuse['reused']} 件（旧板 {reuse['source']}）")
+        except Exception as exc:
+            log(f"警告：无法复用旧板摆放：{exc}")
+
     repack = None
     if args.repack:
         repack = repack_board(board, gap_mm=args.repack_gap)
@@ -438,6 +535,7 @@ def main(argv=None) -> int:
         "embedded": embedded_info,
         "board": plan.get("board") or {},
         "repack": repack,
+        "placementReuse": reuse,
         "footprintsDir": footprints_dir,
     }
     log(f"完成：placed {placed}（库 {from_lib} / embedded {from_embedded}），网络 {len(net_cache)}，跳过 {len(skipped)}")
