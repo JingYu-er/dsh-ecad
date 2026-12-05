@@ -1,4 +1,4 @@
-# 原理图 / PCB 改进计划状态（截至 S265）
+# 原理图 / PCB 改进计划状态（截至 S266）
 
 这份文档回答一件事：`01-六阶段` 与 `T0–T7` 里，哪些已经落地并有验收证据，哪些还没做、缺的是什么。结论只引用仓库里能复跑的命令与数字，不写「应该可以」。
 
@@ -11,7 +11,8 @@
 | T3 唯一写入口 | `src/engine/schematic/emit.ts`（vendored 华秋 builder）；`redraw.ts` 归块与空 Value 兜底；工具 `ecad_sch_redraw` | 夹具 D_NFC：43 器件、跳过 1（J1 机械符号无 unit）、6 功能块、123 标签、`deterministic: true`、8 条判据全过；`node test/emit-units.test.mjs` 21 条、`redraw-units` 4 条、`sch-redraw-tool` 2 条。S262 复跑：网表引脚归属差异 0 条、网络无增删、分区等价；器件侧只剩 `sheet` 路径（单页重画必然）与跳过的 J1。**S264 第三方裁判复核**：`kicad-cli sch export netlist` 分别导源图与重画图，`node scripts/netlist-parity.mjs src.net new.net` → `ok: true`、两侧各 33 网 / 123 引脚、`changes: []` |
 | T6 一致性闸门 | `src/engine/schematic/gate.ts`（03 脚本 8 条判据，扫文本时跳过 `lib_symbols`）；接进 `ecad_sch_check` 的 findings 与 errors | `node test/gate-units.test.mjs` 15 条；夹具单页图纸如实报 `hierarchy-sheets 1`、`text-blocks 0` |
 | 符号定位 | `symbol-map.ts`（参考子集 → 官方 `<Lib>.kicad_sym`，按 `(symbol "Name"` 带右引号匹配）与 `symbol-library.ts`（层次图内嵌符号抽取） | `symbol-map-units` 10 条、`symbol-library-units` 8 条 |
-| 分页 / 根图纸 | `pages.ts`：`planPages`、`buildRootSheet`、`isPowerNet` | `pages-units` 9 条 |
+| 分页 / 根图纸 | `pages.ts`：`planPages`、`buildRootSheet`（sheet pin 各拉引线 + `global_label`）、`isPowerNet` | `pages-units` 9 条 |
+| 分页写进 emit | `emit.ts`：`planPagedSheets` / `emitPaged`（`model.pagination.maxPartsPerPage`）；每页一份子图 + 一份根图纸，端口走层次标签，电源网在无电源符号库时也当端口 | `node test/emit-pages-units.test.mjs` 5 条；`node scripts/emit-paged.mjs --keep` 出 8 页、每页 gate 全过；kicad-cli 导源图与分页图网表，`scripts/netlist-parity.mjs` 判 **33 网 / 123 引脚分区等价** |
 | T7 可行性审计 | `docs/pcb-detach-audit.md`：四处硬依赖（构建总线、运行时、读 circuit.json、封装名归一化）、P1–P4 四阶段 | 逐文件行号证据 |
 | T7 P2 实验 | `src/engine/ecad/pcb/board-plan.ts`、`scripts/pcbnew-build.py`、`scripts/pcb-from-netlist.mjs` | D_NFC：43/43 落位（库 37 + 旧板内嵌 6）、33 网、126 焊盘赋网、0 跳过；`node test/board-plan-units.test.mjs` 6 条；`kicad-cli pcb drc` 与 `pcb render` 可打开。见 `docs/pcb-from-netlist.md` |
 | T4/T5 在线内核 | `docs/hqsch-probe.md` | 判定**只能静态实现**：DSH 插件集无 dsh-hqsch、HQSCH 未运行、9800/9876/9878 无监听 |
@@ -36,4 +37,5 @@ P2 第一版的板是「摆好 + 赋网 + 板框」，93 unconnected、35 cleara
 - **P3 默认切换**：已切（S261）——未设置 `DSH_ECAD_PCB_SOURCE` 时按 auto：有原理图走网表，网表建板失败或出现跳过件时自动回退 tscircuit 并记 note；显式 `netlist` 的失败仍报错，不悄悄换路。布局损失已由 S260 解决（43 件位置 worst 0.0000 mm、板框一致、分区 43/29/122 等价）。回滚开关：`DSH_ECAD_PCB_SOURCE=tscircuit`。唯一未取证的是插件运行时里的整套 `ecad_design`（本会话 `spawnSync` 恒 `EPERM`），因此状态是「代码与手工链已验、运行时待观察」。
 - **P4 拔依赖**：已做（S258、S259、S262）——`design.ts` 把 `tsci.js` 改成旧路动态导入（走网表路时后端不加载）；`autobuild.ts` 的依赖拦截只看 tscircuit 模式；`runtime.ts` 删除 `npm install` 段，插件不再代装 730 MB 依赖，旧路缺运行时时 `design.ts` 直接给结论而不是跑一次注定失败的构建。三条都有守卫测试。
 - **P4 未做：`circuit.json` 消费面**。BOM、放置、布线/电源树、网表对账、面板、库名还原、立创编号、导入差异共 8 个下游仍以 `circuit.json` 为事实源（清单与行号在 `docs/tscircuit-audit.md` 第 3c/4 节）。替换它们需要一份等价自产网表（`source_component`/`pcb_component`/net 名），不是删几行能完的事；因此在「不再安装、不再默认构建 tscircuit」之后停手，而不是把可用的 BOM/面板一起弄坏。
+- **分页的开启方式**：`emit` 只在模型带 `pagination` 时按页拆，一键设计（`design.ts`）还没有「超过 N 个器件就自动开」的开关——是否自动分页属于出图策略，等真实工程嫌挤再定。另：端口是**块级过给**的，个别子页会开出本页用不到的端口（根图纸上是一条悬空 pin，不影响网表，读图时会看到）。
 - **第 4 条对账**：已做（S256）——`scripts/pcb-partition.mjs` 比的是真板（旧 `D_NFC.kicad_pcb` vs 网表建出的板），43 件 / 29 网 / 122 焊盘完全等价。注意它比的是**分区**不是布局，布线质量另算。

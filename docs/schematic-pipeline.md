@@ -23,8 +23,8 @@ readSchematic ──▶ Snapshot（网表）──▶ EmitModel ──▶ emitSc
 | `src/engine/schematic/netlist.ts` | 快照与对账：`snapshotOf` / `serializeSnapshot` / `diffSnapshots` / `describeDiff`；端点语法统一为 `R1.2` |
 | `src/engine/schematic/symbol-library.ts` | 按 `Lib:Symbol` 找到符号库；源图内嵌的 `lib_symbols` 可抽成临时库（层次图的符号常只在子页里有定义） |
 | `src/engine/schematic/symbol-map.ts` | 符号来源查找顺序：参考子集 → KiCad 官方库；`reason` 说清为什么没找到 |
-| `src/engine/schematic/pages.ts` | 分页计划与根图纸（`planPages` / `buildRootSheet` / `isPowerNet`） |
-| `src/engine/schematic/emit.ts` | 整页写出：功能块分组、货架式排版、符号摆放、逐脚引线与标号、`stableUuids` 抹平随机 uuid |
+| `src/engine/schematic/pages.ts` | 分页计划与根图纸（`planPages` / `buildRootSheet` / `isPowerNet`）；根图纸给每个 sheet pin 拉引线并挂 `global_label`，同名 pin 才连成一个网 |
+| `src/engine/schematic/emit.ts` | 整页写出：功能块分组、货架式排版、符号摆放、逐脚引线与标号、`stableUuids` 抹平随机 uuid；`model.pagination` 时走 `planPagedSheets` / `emitPaged` 出多子页 + 根图纸 |
 | `src/engine/schematic/upstream.ts` | 上游华秋 builder 的适配层（vendored 在 `vendor/huaqiu-schematic-builder/`） |
 | `src/engine/schematic/gate.ts` | 03-验收检查那 8 条文本判据（离格、空 Value、隐藏字段、占位符、标号数、层次图纸数…） |
 

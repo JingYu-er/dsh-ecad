@@ -9,7 +9,7 @@
  * - 分页是阶段 4 的事（pages.ts）；这里只保证同一页内每个功能块各自成框、引脚标签按网络署名。
  */
 import { createHash } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { resolveSymbolLibrary } from "./symbol-library.js";
@@ -20,6 +20,7 @@ import {
   type UpstreamRegion,
   type UpstreamSchematic,
 } from "./upstream.js";
+import { buildRootSheet, isPowerNet, planPages, type PageSpec } from "./pages.js";
 
 /** 版图常数全部取 1.27 的整数倍：builder 的栅格检查会拒绝半格坐标。 */
 const GRID_MM = 1.27;
@@ -86,6 +87,26 @@ export interface EmitModel {
   readonly blocks: readonly EmitBlock[];
   /** 电源网络 → 电源符号库编号（power:GND 之类）；只对这些网络把标签换成电源符号。 */
   readonly powerNets?: Readonly<Record<string, string>>;
+  /** 这一页要对外开的层次端口（跨页网络名）；只有多页写出的子页会用到。 */
+  readonly ports?: readonly string[];
+  /** 端口网名 → 写进 label 的文本；分页写出时由总模型统一算好，避免各页重名后缀不一致。 */
+  readonly portLabels?: Readonly<Record<string, string>>;
+  /** 给了就按页拆：每页一张子图，再写一张挂子页的根图纸。不给就是单页。 */
+  readonly pagination?: EmitPagination;
+}
+
+export interface EmitPagination {
+  /** 单页器件上限；超了就把同一功能块切成多页。缺省 40（与 pages.ts 一致）。 */
+  readonly maxPartsPerPage?: number;
+}
+
+/** 多页写出时每页的落点；file 是相对 outDir 的文件名。 */
+export interface EmitPageInfo {
+  readonly name: string;
+  readonly file: string;
+  readonly parts: number;
+  readonly nets: number;
+  readonly ports: readonly string[];
 }
 
 export interface EmitOptions {
@@ -103,8 +124,17 @@ export interface EmitOptions {
   readonly designPlanPath?: string;
   readonly preferSubset?: boolean;
   readonly paper?: EmitPaper;
+  /** 本页文件名；缺省 <projectName>.kicad_sch。分页写出时每个子页各给一个。 */
+  readonly sheetFile?: string;
+  /** 是否写 .kicad_pro；分页时只由根页写一次，子页只画图。缺省 true。 */
+  readonly writeProject?: boolean;
+  /** designPlanPath 已由上层写好时置 true：只复用、不覆盖（否则每页都把计划改成「只有这一页」）。 */
+  readonly reuseDesignPlan?: boolean;
+  /** uuid 稳定化的种子；缺省用 projectName。分页时每页给不同种子，避免跨文件 uuid 重复。 */
+  readonly uuidSeed?: string;
   /** 电源符号库文件（power.kicad_sym）；不给就保留普通标签。 */
   readonly powerLibraryPath?: string;
+
 }
 
 export interface EmitSkip {
@@ -132,6 +162,8 @@ export interface EmitResult {
   readonly stats: EmitStats;
   readonly skips: readonly EmitSkip[];
   readonly warnings: readonly string[];
+  /** 分页写出时每页的落点；单页时为 undefined。 */
+  readonly pages?: readonly EmitPageInfo[];
 }
 
 /** 拆「位号.引脚号」；引脚号本身可能带点（BGA 的 A1.2），所以从右侧第一个点分开。 */
@@ -359,6 +391,22 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/**
+ * 层次端口名要避开 KiCad 的层级分隔符。
+ *
+ * 读图时合并网的名字会带斜杠（`GPO/PA1` 这种）。页内普通 label 带斜杠没问题——两端文本
+ * 一样就连得上——但斜杠在层次结构里被 KiCad 当路径分隔符（写进网表会转义成 `{slash}`），
+ * 当 sheet pin 名用容易和层级路径混淆。这一条是防守：统一换成下划线，代价只是名字变丑。
+ */
+function portLabelText(net: string): string {
+  return net.replace(/[/\\{}:]/g, "_");
+}
+
+/** 端口实际写出的文本：优先用总分页算好的表，单页直接按规则换。 */
+function portLabel(net: string, labels?: Readonly<Record<string, string>>): string {
+  return labels?.[net] ?? portLabelText(net);
+}
+
 /** 模型自检：位号重复、端点写法坏了、块声明指向不存在的器件——这些错误画到纸上就改不动了。 */
 export function validateModel(model: EmitModel): string[] {
   const problems: string[] = [];
@@ -418,6 +466,9 @@ export async function emitSchematic(model: EmitModel, options: EmitOptions): Pro
   const problems = validateModel(model);
   if (problems.length > 0) throw new Error("模型自检未通过：" + problems.join("；"));
 
+  // 分页是另一种产出：这里是「一张图」的写出，页内的活不重复写两遍，交给 emitPaged 逐页调回来。
+  if (model.pagination !== undefined) return emitPaged(model, options);
+
   const paper: EmitPaper = model.paper ?? options.paper ?? (model.parts.length > 40 ? "A3" : "A4");
   const title = model.title ?? model.projectName;
   const builder = await loadUpstreamBuilder();
@@ -426,8 +477,13 @@ export async function emitSchematic(model: EmitModel, options: EmitOptions): Pro
   mkdirSync(options.outDir, { recursive: true });
   const designPlanPath = options.designPlanPath ?? join(options.outDir, "design-plan.md");
   const planText = buildDesignPlan(model);
-  if (planText.trim().length < 200) throw new Error("设计计划短于 200 字，builder 会拒收");
-  writeFileSync(designPlanPath, planText, "utf8");
+  // 分页写出时计划由总模型统一写一次，子页只复用：每页各写一份会把计划改成「只有这一页」的样子，
+  // 而 builder 拿计划当硬门，计划与图纸对不上时它拒收的是整页。
+  const reusePlan = options.reuseDesignPlan === true && existsSync(designPlanPath);
+  if (!reusePlan) {
+    if (planText.trim().length < 200) throw new Error("设计计划短于 200 字，builder 会拒收");
+    writeFileSync(designPlanPath, planText, "utf8");
+  }
   const designPlan = builder.readDesignPlan(designPlanPath);
 
   const powerNets = model.powerNets ?? {};
@@ -569,24 +625,54 @@ export async function emitSchematic(model: EmitModel, options: EmitOptions): Pro
   };
 
   let labels = 0;
+  const portNets = new Set(model.ports ?? []);
+  /**
+   * 跨页网络不用普通 label，改用 hierarchical_label。
+   *
+   * 为什么不能「页脚统一放一排 hierarchical_label」：实测那样放，KiCad 不按名字把它并进页内
+   * 同名网络（8 页里 25 处连接被拆开）。层次标签必须挂在导线上，所以端口脚要单独走引线。
+   * 电源网不在 ports 里（pages.ts 的口径），各页仍用普通标签就近接。
+   */
   for (const [ref, entry] of byRef) {
     const directions = ["left", "right"] as const;
     for (const direction of directions) {
       const pins = entry[direction];
       if (pins.length === 0) continue;
       const sign = direction === "right" ? 1 : -1;
+      /** 单脚挂标签：端口脚挂 hierarchical_label，普通脚挂 label。成组失败时也走这里兜底。 */
+      const emitPin = (slot: PinSlot): void => {
+        const isPort = portNets.has(slot.net);
+        try {
+          const lead = leadLengthFor(slot, direction, entry.origin);
+          if (lead <= 0) {
+            if (isPort) entry.region.hierarchicalLabel(portLabel(slot.net, model.portLabels), slot.local);
+            else entry.region.label(slot.net, slot.local);
+            labels += 1;
+            return;
+          }
+          const end: UpstreamPoint = [snap(slot.local[0] + sign * lead), slot.local[1]];
+          entry.region.wire({ reference: ref, pin: slot.pin }, end);
+          if (isPort) entry.region.hierarchicalLabel(portLabel(slot.net, model.portLabels), end);
+          else entry.region.label(slot.net, end);
+          labels += 1;
+        } catch (inner) {
+          warnings.push(ref + "." + slot.pin + " 逐脚兜底也失败：" + messageOf(inner));
+        }
+      };
+      const batchPins = pins.filter((slot) => !portNets.has(slot.net));
+      const portPins = pins.filter((slot) => portNets.has(slot.net));
       // 成组挂标签要求同一侧共用一条基线，所以长度取整侧最紧的那只脚——不能像原来那样
       // 取最宽网名，否则一只脚的宽网名会把整侧引线一起拉长，伸到相邻器件头上。
       const sharedLead = Math.min(...pins.map((slot) => leadLengthFor(slot, direction, entry.origin)));
-      if (sharedLead > 0) {
+      if (batchPins.length > 0 && sharedLead > 0) {
         const edge =
           direction === "right"
-            ? Math.max(...pins.map((slot) => slot.absolute[0]))
-            : Math.min(...pins.map((slot) => slot.absolute[0]));
+            ? Math.max(...batchPins.map((slot) => slot.absolute[0]))
+            : Math.min(...batchPins.map((slot) => slot.absolute[0]));
         try {
           const attached = builder.attachPinLabels(entry.region, {
             reference: ref,
-            pins: pins.slice().sort((left, right) => compareRef(left.pin, right.pin)),
+            pins: batchPins.slice().sort((left, right) => compareRef(left.pin, right.pin)),
             direction,
             length: LABEL_LEN,
             alignAt: snap(edge + sign * sharedLead - entry.offset[0]),
@@ -597,6 +683,8 @@ export async function emitSchematic(model: EmitModel, options: EmitOptions): Pro
           for (const warning of attached.warnings) {
             warnings.push(ref + " 引脚标签警告：" + warning.code);
           }
+          // 端口脚不能走成组挂标签：builder 只会画普通 label，端口需要 hierarchical_label。
+          for (const slot of portPins) emitPin(slot);
           continue;
         } catch (error) {
           warnings.push(ref + " 的 " + direction + " 侧成组标签失败，改逐脚兜底：" + messageOf(error));
@@ -604,24 +692,10 @@ export async function emitSchematic(model: EmitModel, options: EmitOptions): Pro
       }
       // 逐脚兜底：给每只脚单独拉一小段引出线再放标签，电上等价，画面上会挤一点。
       // 这里也必须按 leadLengthFor 夹住长度，否则叠脚的脚会被前一只脚的引线短路。
-      for (const slot of pins) {
-        try {
-          const lead = leadLengthFor(slot, direction, entry.origin);
-          if (lead <= 0) {
-            entry.region.label(slot.net, slot.local);
-            labels += 1;
-            continue;
-          }
-          const end: UpstreamPoint = [snap(slot.local[0] + sign * lead), slot.local[1]];
-          entry.region.wire({ reference: ref, pin: slot.pin }, end);
-          entry.region.label(slot.net, end);
-          labels += 1;
-        } catch (inner) {
-          warnings.push(ref + "." + slot.pin + " 逐脚兜底也失败：" + messageOf(inner));
-        }
-      }
+      for (const slot of pins) emitPin(slot);
     }
   }
+
 
   let powerSymbols = 0;
   const replaceable = Object.keys(powerNets).filter((name) => model.nets.some((net) => net.name === name));
@@ -650,13 +724,14 @@ export async function emitSchematic(model: EmitModel, options: EmitOptions): Pro
   }
 
   const rendered = sch.render();
-  const texts = stableUuids([rendered.schematic, rendered.project], model.projectName);
+  const texts = stableUuids([rendered.schematic, rendered.project], options.uuidSeed ?? model.projectName);
   const schematic = texts[0] ?? "";
   const project = texts[1] ?? "";
-  const schematicPath = join(options.outDir, model.projectName + ".kicad_sch");
+  const schematicPath = join(options.outDir, options.sheetFile ?? model.projectName + ".kicad_sch");
   const projectPath = join(options.outDir, model.projectName + ".kicad_pro");
   writeFileSync(schematicPath, schematic, "utf8");
-  writeFileSync(projectPath, project, "utf8");
+  // 分页时子页也各有 project 文本，但工程文件只留一份：多份 .kicad_pro 会让 KiCad 分不清工程边界。
+  if (options.writeProject !== false) writeFileSync(projectPath, project, "utf8");
 
   return {
     schematicPath,
@@ -677,3 +752,176 @@ export async function emitSchematic(model: EmitModel, options: EmitOptions): Pro
     warnings,
   };
 }
+
+/** 一页的拆页规格；纯数据，不依赖 builder，便于单独验证分页规则。 */
+export interface EmitPagePlan {
+  readonly name: string;
+  /** 相对 outDir 的文件名。 */
+  readonly file: string;
+  readonly partRefs: readonly string[];
+  readonly netNames: readonly string[];
+  /** 这一页要开的层次端口（跨页网络，电源网除外）。 */
+  readonly ports: readonly string[];
+}
+
+/**
+ * 按功能块把整份模型拆成子页。
+ *
+ * 切页规则交给 pages.ts 的 planPages：切分点、重名、端口口径只该有一份实现。这里只补它
+ * 拿不到的那一半——模型里没有「块 → 网络」的现成表，得按引脚把整块涉及的网络算出来。
+ * 口径与 pages.ts 一致：切出来的每一片都带整块的网络列表，宁可多给端口，也不漏连。
+ */
+export function planPagedSheets(model: EmitModel, maxPartsPerPage?: number): readonly EmitPagePlan[] {
+  const blocks = groupBlocks(model, model.paper ?? "A4");
+  const refsOfNet = new Map<string, Set<string>>();
+  for (const net of model.nets) {
+    const set = refsOfNet.get(net.name) ?? new Set<string>();
+    for (const endpoint of net.pins) {
+      const split = splitEndpoint(endpoint);
+      if (split !== null) set.add(split.ref);
+    }
+    refsOfNet.set(net.name, set);
+  }
+  const planned = planPages(
+    blocks.map((block) => {
+      const refs = block.parts.map((part) => part.ref);
+      const owned = new Set(refs);
+      const nets = model.nets
+        .filter((net) => Array.from(refsOfNet.get(net.name) ?? []).some((ref) => owned.has(ref)))
+        .map((net) => net.name);
+      return { name: block.name, parts: refs, nets };
+    }),
+    maxPartsPerPage === undefined ? {} : { maxPartsPerPage },
+  );
+  return planned.pages.map((page, index) => {
+    // 电源网不进 planPages 的端口（它的口径是各页用电源符号就近接），但这版写出没有电源
+    // 符号库，分页后 GND/VCC 若只用普通 label 就只在本页连通，整网会被拆成每页一段
+    // （实测 25 处拆网里最后 2 条就是它们）。所以这里把电源网也当端口：子页挂
+    // hierarchical_label，根图纸靠 global_label 把它们接回同一个网。
+    const powerPorts = page.nets.filter(
+      (name) => isPowerNet(name) && model.powerNets?.[name] === undefined,
+    );
+    const ports = Array.from(new Set([...(planned.pagePorts[page.name] ?? []), ...powerPorts]));
+    return {
+      name: page.name,
+      file: model.projectName + "_p" + String(index + 1) + ".kicad_sch",
+      partRefs: page.parts,
+      netNames: page.nets,
+      ports,
+    };
+  });
+}
+
+/**
+ * 多页写出：每页一张子图，另写一张挂这些子页的根图纸。
+ *
+ * 子页各自渲染（框架、标题、器件都在页内）；根图纸只有 sheet 块与端口——层次结构属于
+ * 工程结构，不是画图，所以根图纸由 pages.ts 拼文本，子页才交给 builder。
+ */
+async function emitPaged(model: EmitModel, options: EmitOptions): Promise<EmitResult> {
+  const plans = planPagedSheets(model, model.pagination?.maxPartsPerPage);
+  if (plans.length === 0) throw new Error("分页结果为空：没有功能块可分");
+
+  const paper: EmitPaper = model.paper ?? options.paper ?? (model.parts.length > 40 ? "A3" : "A4");
+  mkdirSync(options.outDir, { recursive: true });
+  const designPlanPath = options.designPlanPath ?? join(options.outDir, "design-plan.md");
+  const planText = buildDesignPlan(model);
+  if (planText.trim().length < 200) throw new Error("设计计划短于 200 字，builder 会拒收");
+  writeFileSync(designPlanPath, planText, "utf8");
+
+  // 端口名里的层级分隔符先换掉，各页与根图纸用同一张表，跨页才连得上。
+  const portLabels: Record<string, string> = {};
+  const usedPortTexts = new Set<string>();
+  for (const name of model.ports ?? []) {
+    const base = portLabelText(name);
+    let text = base;
+    let suffix = 2;
+    while (usedPortTexts.has(text)) {
+      text = base + "_" + String(suffix);
+      suffix += 1;
+    }
+    usedPortTexts.add(text);
+    portLabels[name] = text;
+  }
+
+  let placedTotal = 0;
+  let skippedTotal = 0;
+  let labelsTotal = 0;
+  let powerTotal = 0;
+  const skips: EmitSkip[] = [];
+  const warnings: string[] = [];
+  const pages: EmitPageInfo[] = [];
+  let projectText = "";
+
+  for (const [index, plan] of plans.entries()) {
+    const owned = new Set(plan.partRefs);
+    const names = new Set(plan.netNames);
+    const pageModel: EmitModel = {
+      ...model,
+      parts: model.parts.filter((part) => owned.has(part.ref)),
+      nets: model.nets.filter((net) => names.has(net.name)),
+      blocks: [{ name: plan.name, description: "", parts: plan.partRefs }],
+      ports: plan.ports,
+      portLabels,
+    };
+    // 子页自己不再分页：再拆一次会把「一页」拆成「一页的页」，递归也不会收敛。
+    delete (pageModel as { pagination?: EmitPagination }).pagination;
+
+    const result = await emitSchematic(pageModel, {
+      ...options,
+      designPlanPath,
+      reuseDesignPlan: true,
+      sheetFile: plan.file,
+      writeProject: false,
+      uuidSeed: model.projectName + "#p" + String(index + 1),
+    });
+    placedTotal += result.stats.placed;
+    skippedTotal += result.stats.skipped;
+    labelsTotal += result.stats.labels;
+    powerTotal += result.stats.powerSymbols;
+    skips.push(...result.skips);
+    warnings.push(...result.warnings);
+    if (index === 0) projectText = result.project;
+    pages.push({
+      name: plan.name,
+      file: plan.file,
+      parts: plan.partRefs.length,
+      nets: plan.netNames.length,
+      ports: plan.ports,
+    });
+  }
+
+  const pageSpecs: PageSpec[] = plans.map((plan) => ({
+    name: plan.name,
+    description: "",
+    file: plan.file,
+    ports: plan.ports.map((name) => ({ name: portLabel(name, portLabels), direction: "bidirectional" as const })),
+  }));
+  const rootText = buildRootSheet({ projectName: model.projectName, paper, pages: pageSpecs });
+  const schematicPath = join(options.outDir, model.projectName + ".kicad_sch");
+  const projectPath = join(options.outDir, model.projectName + ".kicad_pro");
+  writeFileSync(schematicPath, rootText, "utf8");
+  writeFileSync(projectPath, projectText, "utf8");
+  warnings.push("已分 " + String(pages.length) + " 页：根图纸 " + model.projectName + ".kicad_sch，子页按 Sheetfile 引用（端口 " + String(pages.reduce((sum, page) => sum + page.ports.length, 0)) + "）");
+
+  return {
+    schematicPath,
+    projectPath,
+    designPlanPath,
+    schematic: rootText,
+    project: projectText,
+    stats: {
+      parts: model.parts.length,
+      placed: placedTotal,
+      skipped: skippedTotal,
+      blocks: plans.length,
+      nets: model.nets.length,
+      labels: labelsTotal,
+      powerSymbols: powerTotal,
+    },
+    skips,
+    warnings,
+    pages,
+  };
+}
+

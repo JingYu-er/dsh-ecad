@@ -1,3 +1,19 @@
+### 二百六十二、层次连通性不在子页里：同名 sheet pin 不会自己连起来（S266）
+
+判断：`pages.ts` 早就有 `planPages` 与 `buildRootSheet`，但 `emit` 一直是「一份 Schematic 渲一张图」，分页只写在纸上。接的时候原以为把子页画出来、根图纸挂上 Sheetfile 就完事，结果第三方裁判（kicad-cli 导网表）判 **25 处拆网**——每张子页单看都通过 gate，合起来却不是一个电路。
+
+三个坑，按发现顺序：
+
+1. **悬空的 `hierarchical_label` 不并网**。第一版把端口做成页脚一排标签，指望 KiCad 按名字认。实测不行：层次标签必须挂在导线端点上。改成「端口脚单独拉引线 + 端口标签」，普通脚仍走成组 `attachPinLabels`。
+2. **根图纸上同名 sheet pin 不会自动互连**。子页的层次标签只是接到自己那块的 sheet pin 上；父图纸里没有线，两块 sheet 之间就是断的。修法：每个端口脚在根图纸拉一小段线、线端挂 `global_label`，同名靠 global 语义连起来。这一条把 25 处降到 2 处。
+3. **电源网不进端口，就只剩本页连通**。`isPowerNet` 的口径是「电源网各页用电源符号就近接」，但这版写出没有电源符号库，GND/VCC 只用普通 label → 每个子页各成一段。修法：没有 `powerNets` 映射时把电源网也当端口（子页层次标签 + 根图纸 global_label）。**但 gate 有一条 `power-label`：电源名的 global_label 必须为 0**——所以只在根图纸用 global_label、子页仍用层次标签，正好两边都满足。
+
+顺手的防守：端口名里的 `/`（合并网如 `GPO/PA1`）统一换成下划线。斜杠在页内 label 上没问题，但在层次结构里被 KiCad 当路径分隔符（网表里转义成 `{slash}`），不该拿来当 sheet pin 名。
+
+教训：**判「两版图等价」不能用自己的读图器自证**——它和写出端共享同一套假设，拆网时两边一起错。必须用 kicad-cli 这类第三方导网表，再用 `partitionDiff` 比电连接分区（忽略网名与层次页前缀）。分页的验收标准不是「pages.length 对」，而是「合起来还是原来那个网表」。
+
+证据：`node test/emit-pages-units.test.mjs` 5 条；`node scripts/emit-paged.mjs --keep` 出 8 页 + 根图纸，8 页 gate 全过、43 器件 / 42 落位 / 1 跳过（J1 无 unit）；kicad-cli 导源图与分页图，`node scripts/netlist-parity.mjs src.net paged.net` → **两侧各 33 网 / 123 引脚、分区等价**。全量测试全绿、`npx tsc` 干净。
+
 ### 二百六十一、改事实源之前，先让消费者学会「折成中间结构」（S265）
 
 判断：S261 把建板默认切到网表之后，成本链出现一个自相矛盾——不跑 tscircuit 也能出图、出板、出 DRC，唯独 BOM 一上来就报「读不懂 circuit.json」。原因是 `bom.ts` 把「事实源」与「分组逻辑」焊在一个函数里：`buildBom(circuitJsonText)` 既解析 tscircuit 的数组，又顺手做分组。

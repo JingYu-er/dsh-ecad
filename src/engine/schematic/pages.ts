@@ -64,6 +64,8 @@ const SHEET_WIDTH = 76.2;
 const MIN_SHEET_HEIGHT = 25.4;
 const SHEET_GAP = 12.7;
 const PIN_PITCH = 2.54;
+/** 根图纸上给每个 sheet pin 拉出的引线长度；global_label 必须挂在线端才算接上。 */
+const ROOT_STUB = 3.81;
 /** 第一个端口离图纸上沿的距离；留一格给 Sheetname，再留一格给标题。 */
 const PIN_TOP = 7.62;
 const MARGIN_LEFT = 25.4;
@@ -256,6 +258,41 @@ export function buildRootSheet(input: RootSheetInput): string {
     out.push("\t\t\t)");
     out.push("\t\t)");
     out.push("\t)");
+
+    // 根图纸上同名 sheet pin 不会自动互连：KiCad 的连通性只看图上的线和标签，所以每个端口脚
+    // 都要在根图纸里拉一小段线、再挂 global_label。少了这一步，跨页网络会被拆成每页一段
+    // （实测 8 页 25 处拆网），而单看子页每页都是对的。
+    ports.forEach((port, portIndex) => {
+      const name = port.name.trim();
+      const pinY = snap(y + PIN_TOP + portIndex * PIN_PITCH);
+      const labelX = snap(x - ROOT_STUB);
+      out.push(
+        "\t(wire (pts (xy " +
+          mm(x) +
+          " " +
+          mm(pinY) +
+          ") (xy " +
+          mm(labelX) +
+          " " +
+          mm(pinY) +
+          ")) (stroke (width 0) (type default)) (uuid " +
+          quote(stableUuid("rootwire:" + page.file + ":" + name)) +
+          "))",
+      );
+      out.push(
+        "\t(global_label " +
+          quote(name) +
+          " (shape input) (at " +
+          mm(labelX) +
+          " " +
+          mm(pinY) +
+          " 180) (fields_autoplaced yes)" +
+          " (effects (font (size 1.27 1.27)) (justify right))" +
+          " (uuid " +
+          quote(stableUuid("rootlabel:" + page.file + ":" + name)) +
+          "))",
+      );
+    });
 
     cursor = snap(y + height + SHEET_GAP);
   });
