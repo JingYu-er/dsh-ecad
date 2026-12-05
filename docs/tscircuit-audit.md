@@ -3,9 +3,18 @@
 > 取证方式：`ops_grep`（大小写不敏感）在 `dsh-ecad/` 下逐个扫 9 个模式，排除 `node_modules`、`lib/`、`dist/`。
 > 仓库级命中（文件数/命中数）：`tscircuit` 49/274、`circuit-json` 5/9、`circuit\.json` 23/72、`circuit\.tsx` 17/54、`postprocess` 0/0、`hide yes` 10/839、`F\.Fab` 3/91、`GND zone` 0/0、`schematic-edits` 6/6 —— 合计 **1345 处命中、113 个文件次**（同一文件可命中多个模式）。
 
+## 状态（S283，2026-12）
+
+**本文第 2–4 节是 S240 的取证清单，用来界定「旧路冻结范围」与将来彻底删除时的路线图；它与现在的默认路线已经不是一回事。**
+
+- 默认路线（路线 A）：`hardware/schematic/source.project.json`（手写模型）→ 本仓库自己写出 `.kicad_sch`（`ecad_sch_emit` / `scripts/emit-from-source.mjs`）→ KiCad 从网表建 `.kicad_pcb`（`ecad_design`）。**这条路上不需要 tscircuit**：`package.json` 没有 dependencies，`npm run build` / `npm test` 都不调用它。
+- 旧路（路线 B）：`*.circuit.tsx` → `tsci build` → `circuit/dist/<工程>/kicad/`。只有工程里存在 `circuit.tsx`、或显式 `DSH_ECAD_PCB_SOURCE=tscircuit` 时才走；共享运行时在 `~/.dsh-ecad/ecad-runtime`，P4 起插件不再代装。
+- 残留规模（2026-12 复核）：`src/` 下 45 个文件、155 处 `tscircuit` 字样（本文写作时是 49/274）；绝大多数在 `tsci.ts` / `runtime.ts` 与旧路文案里，作为路线 B 的实现保留。
+- 已落地的衔接改动：`design.ts` 的 source 前置分支与 `designRequiresRuntime`（无 `.kicad_sch` 但有手写模型时不要求 tscircuit 运行时）、`autobuild.ts` 的脏判定认 `source.project.json`、`ecad_init` 在 source 模式只建目录不写 tscircuit `package.json`、`ecad_build` 在手写模型工程上直接拒绝并指向 `ecad_sch_emit` / `ecad_design`、新工具 `ecad_sch_emit`。
+- 验收：`node test/run-units.mjs` 464 条全绿（含 `source-emit-units` 7 / `source-pipeline-units` 3 / `pcb-source-units` 9）；CLI 夹具 5 器件、`kicad-cli` 导出网表端点集合与源完全一致；CI 绿。
 ## 1. 一句话结论
 
-**原理图与 PCB 的 `.kicad_sch`/`.kicad_pcb` 现在完全由 tscircuit 生成**（`tsci build` → `hardware/circuit/dist/<工程>/kicad/`），dsh-ecad 只在生成之后做四件文本级后处理：封装名归一化、把封装落成工程库并回写 `.kicad_pcb`、重放 `schematic-edits.json` 里的手工连线/标名写回 `.kicad_sch`、写 `.kicad_dru`；除此之外还有一条“手绘层”链路（`hardware/schematic/*.kicad_sch`）由 dsh-ecad 自己拼文本，但它需要从构建图 `seed` 一份底图。用户口径里的“三段注入”（给 Value/Reference 加 `hide yes`、删 `F.Fab "REF**"`、手写 GND zone/global_label）**在 dsh-ecad 源码里只有半段落地**：`hide yes` 只用于手绘层克隆实例的 Footprint/Datasheet 字段，删除 `F.Fab "REF**"` 的代码全仓不存在，GND 铺铜只在 PCB 侧写、且遇到 tscircuit 的“无网络编号”板会被拒。
+**（S240 时的状态；现状见上方「状态」块）原理图与 PCB 的 `.kicad_sch`/`.kicad_pcb` 当时完全由 tscircuit 生成**（`tsci build` → `hardware/circuit/dist/<工程>/kicad/`），dsh-ecad 只在生成之后做四件文本级后处理：封装名归一化、把封装落成工程库并回写 `.kicad_pcb`、重放 `schematic-edits.json` 里的手工连线/标名写回 `.kicad_sch`、写 `.kicad_dru`；除此之外还有一条“手绘层”链路（`hardware/schematic/*.kicad_sch`）由 dsh-ecad 自己拼文本，但它需要从构建图 `seed` 一份底图。用户口径里的“三段注入”（给 Value/Reference 加 `hide yes`、删 `F.Fab "REF**"`、手写 GND zone/global_label）**在 dsh-ecad 源码里只有半段落地**：`hide yes` 只用于手绘层克隆实例的 Footprint/Datasheet 字段，删除 `F.Fab "REF**"` 的代码全仓不存在，GND 铺铜只在 PCB 侧写、且遇到 tscircuit 的“无网络编号”板会被拒。
 
 ## 2. 命中清单
 
