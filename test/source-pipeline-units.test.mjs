@@ -11,8 +11,20 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import { runSourcePipeline } from "../lib/engine/schematic/source-pipeline.js";
+
+/**
+ * 符号库锁到 test/fixtures/symbols：CI 上没装 KiCad，若按官方库名去本机目录找，
+ * 四个器件会全部「符号库缺失」→ 本机绿、CI 红的假失败（S281 实测 CI 挂 2 条）。
+ * 夹具是我们自己按 .kicad_sym grammar 画的 R / C / Conn_01x04（矩形 + 引脚），
+ * 不复制 KiCad 官方库（CC BY-SA，不随包分发）。
+ */
+const SYMBOL_DIR = fileURLToPath(new URL("./fixtures/symbols", import.meta.url));
+process.env.KICAD_SYMBOL_DIR = SYMBOL_DIR;
+// 本机子集文件里也有同名符号，不指空会让符号来源随机器变化（dev 与 CI 走不同分支）。
+process.env.ECAD_SYMBOL_SUBSET = join(SYMBOL_DIR, "no-such-subset.kicad_sym");
 
 /** 夹具用 KiCad 官方库里一定有的符号，且引脚号就是 1/2/1..4：端点对账才有意义。 */
 function demoProject() {

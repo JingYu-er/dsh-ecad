@@ -1,3 +1,15 @@
+### 二百七十三、出图用例自带符号夹具：CI 不该按本机 KiCad 找符号（S281）
+
+判断：S280 的三个新测试在本地全绿、CI 上 `source-pipeline-units` 却 2 条失败（其余 366 通过）。本地有 KiCad、CI 没有——这不是代码错，是**用例把开发机的安装当成了世界**。
+
+根因：夹具写的是官方库名 `Device:R` / `Device:C` / `Connector_Generic:Conn_01x04`。写出器 `emit.ts:524` 的 `resolveAnySymbol` → `symbol-library.ts:222` → `symbol-map.ts:90` `findSymbol` 只查两处：`ECAD_SYMBOL_SUBSET` 指的子集文件与 `KICAD_SYMBOL_DIR`/默认安装目录下的 `<Lib>.kicad_sym`。都没有就 `skips.push({reason:"符号库缺失"})` 跳过该器件，于是 `stats.placed < parts`、`ok=false`；第一条断言 `placed === parts.length` 先挂，第二条（逐字节一致）也跟着挂。第三条「坏 source」在写盘前返回，所以照旧通过。
+
+改法：`test/fixtures/symbols/` 自带两份符号库——`Device.kicad_sym`（`R` / `C`）与 `Connector_Generic.kicad_sym`（`Conn_01x04`），按 `.kicad_sym` grammar 自己画矩形与引脚（不复制 KiCad 官方库，官方库是 CC BY-SA，不随包分发）。测试顶部把 `KICAD_SYMBOL_DIR` 指到该目录，并把 `ECAD_SYMBOL_SUBSET` 指到一个不存在的文件：本机参考子集里也有同名符号，不指空会让 dev 与 CI 走不同来源（子集 / 官方库），字节一致性与「到底测了哪条路」都变得不确定。
+
+证据：`env -u KICAD_SYMBOL_DIR -u ECAD_SYMBOL_SUBSET node test/source-pipeline-units.test.mjs` → 3 pass / 0 fail（模拟 CI 环境）；`node test/run-units.mjs` → **TOTAL pass=375 fail=0**。
+
+教训：跨机器用例必须自带依赖，「本机有」不是证据。仓库既有约定是缺依赖就 `skip:`（`source-emit-units` 对 kicad-cli 与符号库都这样），但**出图是这条新路的核心，核心路径 skip 等于没测**——所以这里选自带夹具，而不是跟着 skip。
+
 ### 二百七十二、真正放弃 tscircuit：一份手写模型直出原理图与建板（S280）
 
 判断：用户要求「真正做到不依赖 tscircuit」，而 S267 只把**读侧**（BOM/摆放/对账/面板）从 `circuit.json` 上摘下来了，**生成侧**仍挂在 `design.ts` 的 `import("./tsci.js")` 与 `autobuild.ts` 的运行时检查上；且写出器唯一的生产者 `buildEmitModel` 只接受**从 .kicad_sch 读出来的快照**——能改图不能造图。所以缺口不是「删依赖」，而是「从无到有的模型层 + 一条不经过 tscircuit 的出图路」。

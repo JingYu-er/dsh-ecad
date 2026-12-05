@@ -14,10 +14,13 @@
 | `svd/stm32c031-excerpt.svd` | `facts-units`/`facts-acquire-units` 的黄金 SVD 切片（FLASH_ACR/OPTR/SECR 全字段+枚举） |
 | `rm-facts-c0.json` | EN RM0490 Rev 6 自动抽取的 10 条 C0 语义（带页码/引文/appliesTo 六线）；`build-facts` 与黄金样本用它。中文 Rev 1 旧版备份在仓外 `demo/.dsh-stm32/rm-facts-c0.zh-Rev1.bak-2026-11-07` |
 | `rm/`（5 份） | `rm-sources-units` 离线夹具：sitemap 样本、stmcu 分类/详情页样本（真实形状截取）、微型 EN/CID 假 PDF（覆盖判定与表格间距回归） |
+| `symbols/Device.kicad_sym`、`symbols/Connector_Generic.kicad_sym` | `source-pipeline-units` 的符号库：我们自己按 `.kicad_sym` grammar 画的 `R` / `C` / `Conn_01x04`。用例把 `KICAD_SYMBOL_DIR` 指到这个目录，所以 CI 没装 KiCad 也能真跑出图（不再依赖本机官方库；官方库是 CC BY-SA，不随包分发） |
 
 会话类用例（`session-units`）不读磁盘上的工具链：它用 `fixtures.mjs` 的 `fakeBinDirs()` 在系统临时目录里造一个假工具链目录（空文件占位的 `openocd` / `gdb-multiarch` / `arm-none-eabi-gcc`），因此没装 msys64 的机器也能跑。
 
 唯一真依赖 CubeMX 的是 `scaffold-patch-units` 里两条用例，它们带 `existsSync` 判定的 `skip:`，没有 CubeMX 时显示为 skipped 而不是失败。
+
+符号库同理：出图相关用例必须自己带符号夹具（指 `KICAD_SYMBOL_DIR`），不要按 `Device:R` 去本机 KiCad 安装目录找——那样在本机绿、在 CI 红（S281 真实教训：CI 上 2 条 `source-pipeline-units` 因为「符号库缺失」假失败）。
 
 需要真板子或真 CubeMX 的 e2e（`test/e2e-*.mjs`）不吃这套夹具，它们用环境变量指路：
 
