@@ -25,7 +25,7 @@ Both plugins vendor the shared core (KiCad parsing, project layout, toolchain di
 - **PCB**: placement from the `circuit.json` netlist (MCU centered, connectors on edges, small parts next to the large one they serve); routing via KiCadRoutingTools; local edits via the official KiCad IPC when the editor is running.
 - **Fabrication**: Gerber and drill review as SVG; STEP/GLB export; DXF outline and mounting holes; JLC process floors written into `.kicad_dru`.
 - **Checks**: ERC/DRC/DFM, netlist-to-PCB gate (including hand-drawn differences), EMC (current capacity, return path coverage, crosstalk, differential spacing), stackup and impedance, power budget, 3D model coverage.
-- **Cost**: BOM grouping (primary LCSC part plus alternatives), on-demand LCSC price and stock lookup, component cost total.
+- **Cost**: BOM grouping (primary LCSC part plus alternatives), on-demand LCSC price and stock lookup, component cost total. When `circuit.json` is absent the BOM is built from the schematic instead — references, values and footprints, with no LCSC codes and no prices.
 - **Parts**: search by MPN, parameters or LCSC code; import a footprint by code (KiCad library first, LCSC page as fallback); the 3D model referenced by the footprint is copied into the project too.
 
 ## Install

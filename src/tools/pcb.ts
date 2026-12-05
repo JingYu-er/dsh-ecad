@@ -36,7 +36,8 @@ import { readPcbScene } from "../engine/ecad/pcb/scene.js";
 import { readMech, writeMechDxf } from "../engine/ecad/pcb/mech.js";
 import { renderPcbSvg } from "../engine/ecad/pcb/pcb-svg.js";
 import { runPcbIpc } from "../engine/ecad/pcb/ipc.js";
-import { applyQuotes, readBom, renderBomCsv, renderBomMarkdown } from "../engine/ecad/bom.js";
+import { applyQuotes, buildBomFromParts, readBom, renderBomCsv, renderBomMarkdown } from "../engine/ecad/bom.js";
+import { findRootSchematic, readSchematic } from "../engine/schematic/model.js";
 import { ensurePrices, priceCachePath, readPriceCache } from "../engine/datasheet/price.js";
 import { analyzeStackup, DEFAULT_TARGETS } from "../engine/ecad/pcb/stackup.js";
 import { readImpedancePlan } from "../engine/ecad/pcb/impedance.js";
@@ -988,7 +989,7 @@ export function registerPcbTools(ctx: DshContext): void {
   const bomTool: ToolDefinition = {
     name: PCB_BOM_TOOL,
     description:
-      "出 BOM 与元件成本：读 circuit.json 按「主选编号 + 值 + 封装」分组，列位号、数量、立创编号、替代料、单价与小计。价格默认只读本地缓存；prices=true 才联网去立创取（每个编号约 0.8 s，会限流）。format=csv 出嘉立创贴片 BOM 列，给 saveAs 落盘。",
+      "出 BOM 与元件成本：优先读 circuit.json（按「主选编号 + 值 + 封装」分组），没有它时改读原理图（位号/值/封装照列，立创编号没有、价格留空，备注里写明来源）。列位号、数量、立创编号、替代料、单价与小计。价格默认只读本地缓存；prices=true 才联网去立创取（每个编号约 0.8 s，会限流）。format=csv 出嘉立创贴片 BOM 列，给 saveAs 落盘。",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -1022,9 +1023,29 @@ export function registerPcbTools(ctx: DshContext): void {
       const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
       const latest = findLatestKicadBuild(workspace);
       if (!latest.ok || latest.kicadDir === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
-      const circuitFile = join(dirname(latest.kicadDir), "circuit.json");
-      const base = readBom(circuitFile);
-      if (!base.ok) return { ...empty, circuitFile, error: base.error };
+      let circuitFile = join(dirname(latest.kicadDir), "circuit.json");
+      let base = readBom(circuitFile);
+      if (!base.ok) {
+        // 没有 circuit.json（没跑 tscircuit）：改读原理图。位号/值/封装图纸里有，立创编号没有，价格列留空。
+        const schematicFile = findRootSchematic(latest.kicadDir) ?? findRootSchematic(dirname(latest.kicadDir)) ?? "";
+        if (schematicFile === "") return { ...empty, circuitFile, error: base.error + "；也没找到可读的原理图" };
+        try {
+          const read = readSchematic(schematicFile);
+          const parts = read.report.components
+            .filter((component) => !component.dnp)
+            .map((component) => ({ ref: component.ref, value: component.value, footprint: component.footprint }));
+          if (parts.length === 0) return { ...empty, circuitFile, error: base.error + "；原理图里也没读到元件（" + schematicFile + "）" };
+          base = buildBomFromParts(
+            parts,
+            schematicFile,
+            "BOM 来自原理图 " + basename(schematicFile) + "：立创编号不在图纸里，价格列留空（可按位号补编号后查价）",
+          );
+          circuitFile = schematicFile;
+        } catch (error) {
+          const reason = error instanceof Error ? error.message : String(error);
+          return { ...empty, circuitFile, error: base.error + "；读原理图也失败：" + reason };
+        }
+      }
       let quotes = readPriceCache(priceCachePath()).quotes;
       const notes: string[] = [];
       if (args.prices === true) {

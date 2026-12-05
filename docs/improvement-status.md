@@ -1,4 +1,4 @@
-# 原理图 / PCB 改进计划状态（截至 S262）
+# 原理图 / PCB 改进计划状态（截至 S265）
 
 这份文档回答一件事：`01-六阶段` 与 `T0–T7` 里，哪些已经落地并有验收证据，哪些还没做、缺的是什么。结论只引用仓库里能复跑的命令与数字，不写「应该可以」。
 
@@ -16,6 +16,7 @@
 | T7 P2 实验 | `src/engine/ecad/pcb/board-plan.ts`、`scripts/pcbnew-build.py`、`scripts/pcb-from-netlist.mjs` | D_NFC：43/43 落位（库 37 + 旧板内嵌 6）、33 网、126 焊盘赋网、0 跳过；`node test/board-plan-units.test.mjs` 6 条；`kicad-cli pcb drc` 与 `pcb render` 可打开。见 `docs/pcb-from-netlist.md` |
 | T4/T5 在线内核 | `docs/hqsch-probe.md` | 判定**只能静态实现**：DSH 插件集无 dsh-hqsch、HQSCH 未运行、9800/9876/9878 无监听 |
 | T7 P3/P4 | `design.ts` 的 `choosePcbSource`/`netlistAcceptance`、`runtime.ts`（不再代装） | 默认 auto：有图走网表、失败或缺件回退；旧路缺运行时提前给结论。`netlist-board-units` 8 条、`runtime-units` 2 条、`autobuild-source-units` 2 条 |
+| BOM 脱离 circuit.json | `bom.ts` 的 `buildBomFromParts`；`stm32_bom` 在 `readBom` 失败时改读原理图 | `node test/bom-units.test.mjs` 4 条；缺立创编号的行如实计数并在备注里写来源 |
 
 ## P3 的四个进门条件：四条已满足（S256）
 

@@ -58,7 +58,7 @@ const EMPTY_REPORT: BomReport = {
   notes: [],
 };
 
-const MODEL_LIB = /kicad-mod-cache\.tscircuit\.com\/[\d.]*\/?([^/]+)\/([^/.]+)\.(?:step|wrl)/iu;
+const MODEL_LIB = /kicad-mod-cache\.tscircuit\.com\/[\d.]*\/?([^/]+)\/([^/]+)\.(?:step|wrl)/iu;
 const VALUE_KEYS = [
   "display_resistance",
   "display_capacitance",
@@ -135,23 +135,53 @@ export function buildBom(circuitJsonText: string, circuitFile = ""): BomReport {
     footprints.set(sourceId, (found[1] ?? "") + ":" + (found[2] ?? ""));
   }
 
-  const groups = new Map<string, { refs: string[]; value: string; footprint: string; lcsc: string; alternatives: string[] }>();
-  let componentCount = 0;
+  const parts: BomPart[] = [];
   for (const element of elements) {
     if (element.type !== "source_component") continue;
     const ref = textOf(element["name"]);
     if (ref === "") continue;
-    componentCount += 1;
     const codes = lcscCodes(element);
-    const lcsc = codes[0] ?? "";
-    const alternatives = codes.slice(1);
-    const footprint = footprints.get(textOf(element["source_component_id"])) ?? "";
-    const value = valueOf(element);
+    parts.push({
+      ref,
+      value: valueOf(element),
+      footprint: footprints.get(textOf(element["source_component_id"])) ?? "",
+      lcsc: codes[0] ?? "",
+      alternatives: codes.slice(1),
+    });
+  }
+  return buildBomFromParts(parts, circuitFile);
+}
+
+/** 「位号 / 值 / 封装 / 立创编号」四件套：circuit.json 与原理图都能折成它。 */
+export interface BomPart {
+  readonly ref: string;
+  readonly value: string;
+  readonly footprint: string;
+  /** 主选立创编号；没有就空串。 */
+  readonly lcsc?: string;
+  /** 替代料编号。 */
+  readonly alternatives?: readonly string[];
+}
+
+/**
+ * 由「四件套」生成 BOM（S265）。
+ *
+ * 为什么要它：BOM 原来只认 tscircuit 的 circuit.json——一旦不跑 tscircuit（网表建板 / 只改了原理图），
+ * 整条成本链就断了。原理图里本来就有位号、值、封装，缺的只是立创编号，所以先把能算的算出来，
+ * 缺的列在说明里，而不是让工具直接失败。分组口径与 circuit.json 那条路完全一致。
+ */
+export function buildBomFromParts(parts: readonly BomPart[], sourceFile = "", sourceNote = ""): BomReport {
+  const groups = new Map<string, { refs: string[]; value: string; footprint: string; lcsc: string; alternatives: string[] }>();
+  for (const part of parts) {
+    const lcsc = (part.lcsc ?? "").trim();
+    const value = part.value.trim();
+    const footprint = part.footprint.trim();
     const key = lcsc + "|" + value + "|" + footprint;
-    const group = groups.get(key) ?? { refs: [], value, footprint, lcsc, alternatives };
-    group.refs.push(ref);
-    for (const code of alternatives) {
-      if (!group.alternatives.includes(code)) group.alternatives.push(code);
+    const group = groups.get(key) ?? { refs: [], value, footprint, lcsc, alternatives: [] };
+    group.refs.push(part.ref);
+    for (const code of part.alternatives ?? []) {
+      const text = code.trim();
+      if (text !== "" && !group.alternatives.includes(text)) group.alternatives.push(text);
     }
     groups.set(key, group);
   }
@@ -178,14 +208,15 @@ export function buildBom(circuitJsonText: string, circuitFile = ""): BomReport {
 
   const missingLcsc = lines.filter((line) => line.lcsc === "").length;
   const notes: string[] = [];
+  if (sourceNote !== "") notes.push(sourceNote);
   if (missingLcsc > 0) notes.push(missingLcsc + " 行没有立创编号：这些行按位号照列，价格留空");
   if (lines.some((line) => line.alternatives.length > 0)) notes.push("有替代料的行只按主选计价，替代编号列在表里");
   return {
     ...EMPTY_REPORT,
     ok: true,
-    circuitFile,
+    circuitFile: sourceFile,
     lines,
-    componentCount,
+    componentCount: parts.length,
     missingLcsc,
     notes,
   };
