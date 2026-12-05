@@ -1,7 +1,7 @@
 {
   "name": "dsh-ecad",
   "version": "0.1.2",
-  "description": "DSH 插件：硬件设计工具层 —— tscircuit 原理图与库、KiCad PCB 放置/布线/DRC/DFM、BOM 与成本、叠层阻抗、EMC、机械、Gerber 与 3D",
+  "description": "DSH 插件：硬件设计工具层 —— 从 source.project.json（或手写 .kicad_sch）出原理图与 PCB，做放置/布线/DRC/DFM、BOM 与成本、叠层阻抗、EMC、机械、Gerber 与 3D；不依赖 tscircuit",
   "type": "module",
   "main": "lib/index.js",
   "exports": {

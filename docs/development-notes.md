@@ -1,3 +1,13 @@
+### 二百七十二、真正放弃 tscircuit：一份手写模型直出原理图与建板（S280）
+
+判断：用户要求「真正做到不依赖 tscircuit」，而 S267 只把**读侧**（BOM/摆放/对账/面板）从 `circuit.json` 上摘下来了，**生成侧**仍挂在 `design.ts` 的 `import("./tsci.js")` 与 `autobuild.ts` 的运行时检查上；且写出器唯一的生产者 `buildEmitModel` 只接受**从 .kicad_sch 读出来的快照**——能改图不能造图。所以缺口不是「删依赖」，而是「从无到有的模型层 + 一条不经过 tscircuit 的出图路」。
+
+改法（四层，各自有判据）：① `src/engine/schematic/source.ts`：手写模型（器件 / 网络 / 功能块）+ 22 条自检码 + `sourceToEmitModel`，端点解析从右往左切（BGA 的 `A1.2` 不会切错），`powerNets` 原样透传；② `source-pipeline.ts`：模型 → 写出器 → gate 8 条 → kicad-cli 网表端点对账，`ok = gate.ok && parity.ok`，有 error 时连 outDir 都不建；③ `ecad/pcb/source-board.ts`：模型直接得到摆放输入（`planBoardFromSource`），不经过 `circuit.json`；④ 工具与默认路：新增 `ecad_sch_emit`（写盘）、`ecad_design` 在「没有 .kicad_sch 但有模型」时先出图再走既有网表建板、`ecad_init` 检测到模型时只建目录而不写 `circuit/package.json`、`designRequiresRuntime` 让建板不再先要 tscircuit 运行时；另给一个 CI 友好的命令行 `scripts/emit-from-source.mjs`（退出码 0/1/2）。
+
+教训：① **写出器的硬校验比 try/catch 更靠外**。电源符号替换失败只记 warning，但 `builder.render` 的 `POWER_SYMBOLS_REQUIRED` 是硬校验，只要 `model.powerNets` 非空就必须真的换成功，否则出图必失败——所以 source 层默认不写 `powerNets`，先保证「能出图」，等降级路径修好再开。② **符号库的引脚共位会改写端点集合**：`STM32F103C8Tx` 的 VSS 23/35/47 共位，kicad-cli 把三个并成一个网络，源里只写一个就判「缺端点」；夹具因此写全三个。③ **插件宿主只在进程启动时加载 lib**：本轮多次验证时工具一直返回旧行为（`node` 进程 22:02 启动、lib 22:12 才构建），所以验收一律走 `node test/*.test.mjs` 与 CLI，不拿宿主工具的返回当证据；要看到新工具得重启 DSH。
+
+证据：新增 3 个测试文件（`source-emit-units` 7 条、`source-pipeline-units` 3 条、`pcb-source-units` 9 条）已登记进 `test/run-units.mjs`；`node test/run-units.mjs` **TOTAL pass=375 fail=0**（S278 时是 356）；夹具 `test/fixtures/source-min/` 5 器件 6 网（含一条 `noConnect` 单端）能出图且网表端点集合与源完全相等；CLI 重跑逐字节一致。未做：`tsci.ts` 与旧路仍保留（`S283` 的「删依赖」口径改为「source 默认可用且不需要它」），`powerNets` 的降级路径、`Connector:` 旧前缀的自动改写。
+
 ### 二百七十一、拿一个真工程过一遍：8 个工具坏在「契约」，布线坏在「规则没落到板子旁」（S278）
 
 判断：按用户要求用 `ecad_*` 从零建了一块 STM32F103C8T6 贪吃蛇掌机（28 元件 / 25 网络 / 70×115 mm / 2 层，工程在 `snake-console/`）。走全链路才暴露：`ecad_check`、`ecad_netgate`、`ecad_pcb_silk` 三个工具直接抛错；`ecad_power` 能跑但一条电源网络都认不出；krt 布完线 DRC 334 条。

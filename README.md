@@ -5,7 +5,7 @@
 
 STM32 硬件侧的 DSH 插件：原理图、PCB、制造文件、成本与体检。与固件插件 `dsh-stm32` 分工，二者通过工程内的 `dsh/mcu.json` 交换事实，工具名不重叠，可同时安装。
 
-作用范围从「写一份 circuit.tsx」到「交出可打样的 Gerber 与 BOM」：器件与封装取自 KiCad 官方库（缺了回退立创页面）、原理图与 PCB 由 tscircuit 生成、放置与布线交给 KiCad 生态工具、校验与成本由本插件自己算。
+作用范围从「写一份 source.project.json（或手绘 .kicad_sch / 旧的 circuit.tsx）」到「交出可打样的 Gerber 与 BOM」：器件与封装取自 KiCad 官方库（缺了回退立创页面）、原理图由本插件自己写出（不依赖 tscircuit）、PCB 由原理图网表落进 KiCad、放置与布线交给 KiCad 生态工具、校验与成本由本插件自己算。
 
 ## 与 dsh-stm32 的关系
 
@@ -44,28 +44,41 @@ dsh plugin --profile desktop add dsh-ecad
 | 依赖 | 用途 | 缺失时 |
 | --- | --- | --- |
 | KiCad 10（`kicad-cli`、`pcbnew`、官方库） | 生成工程、ERC/DRC、Gerber、3D、封装与符号库 | 构建与校验不可用 |
-| Node.js + 共享运行时（tscircuit） | 把 `circuit.tsx` 编成 KiCad 工程 | 首次构建时提示安装；装在 `~/.dsh-ecad/ecad-runtime`，全机一份 |
+| Node.js + 共享运行时（tscircuit） | 只给旧路用：把 `circuit.tsx` 编成 KiCad 工程（source 路线不需要它） | 走旧路时首次构建提示安装；装在 `~/.dsh-ecad/ecad-runtime`，全机一份 |
 | KiCadRoutingTools | 自动布线 | 布线步骤记为「跳过」，不算失败 |
 | poppler（`pdftotext`） | 手册取文字与表格 | PDF 工具提示安装去向 |
 
 ## 快速开始
 
+路线 A（推荐，不需要 tscircuit）：
+
+```
+1. ecad_init        建 hardware/{circuit,kicad,libs,out}；有手写模型时不写 circuit/package.json
+2. 写 hardware/schematic/source.project.json（器件 + 网络 + 功能块，格式见 docs/source-project.md）
+3. ecad_sch_emit    直接写出 .kicad_sch（内部：模型 → emit → 闸门 8 条 → kicad-cli 网表端点对账）
+4. ecad_design      一键：构建（有 source 时自动先出图）→ 合并焊盘 → 导库 → ERC → DRC → 可制造性 → STEP → Gerber
+```
+
+路线 B（旧的 tscircuit 路线，仍保留）：
+
 ```
 1. ecad_init        在工程里建 hardware/circuit 工作区
-2. 写 hardware/circuit/index.circuit.tsx（tscircuit 源，唯一写者）
+2. 写 hardware/circuit/index.circuit.tsx（tscircuit 源）
 3. ecad_build      构建出 hardware/circuit/dist/<名>/kicad/*.kicad_pcb + .kicad_sch
-4. ecad_design     一键：预检 → 构建 → 合并焊盘 → 导库 → ERC → DRC → 可制造性 → STEP → Gerber
+4. ecad_design     同路线 A 第 4 步（没有 source 时按旧路构建）
 ```
+
+命令行也能出图：`node scripts/emit-from-source.mjs --project <工程> --out <目录> [--force] [--json]`（退出码 0/1/2，CI 友好）。
 
 `dsh-ecad` 不猜器件：`index.circuit.tsx` 里的 `jlcpcb:C<编号>` 决定 BOM 料号，封装名决定 PCB 封装；缺封装时 `ecad_part_import` 从 KiCad 官方库复制，库里没有才回退立创页面转换，两条都失败会同时给出两个原因。
 
-## 工具参考（54 个）
+## 工具参考（56 个）
 
 ### 工程与构建
 
 | 工具 | 说明 |
 | --- | --- |
-| `ecad_init` | 在 `hardware/` 下建 `circuit/`、`kicad/`、`libs/`、`out/`，写 `package.json`；不装依赖 |
+| `ecad_init` | 在 `hardware/` 下建 `circuit/`、`kicad/`、`libs/`、`out/`；有手写模型时只建目录，否则写 tscircuit 的 `package.json`；不装依赖 |
 | `ecad_build` | 用 KiCad 自带 bun 跑 `tsci build --kicad-project --svgs`，产出 `circuit.json`、SVG、KiCad 工程 |
 | `ecad_check` | 对生成的 KiCad 工程跑 ERC 与 DRC，收敛成清单（含 `notes` 与 DFM） |
 | `ecad_libs` | 把板与图里内嵌的封装/符号抽成 `hardware/libs` 下的真库并登记库表 |
@@ -80,6 +93,7 @@ dsh plugin --profile desktop add dsh-ecad
 | `ecad_sch_read` | 读图：图纸树、元件与引脚网络、网表、模块框图 |
 | `ecad_sch_pins` | 主控每个引脚的网络 + CubeMX 复用候选 |
 | `ecad_sch_check` | 规则检查（调试口/电源/BOOT0/缺值/网络冲突）+ 03-验收检查 8 条文本判据，可选与 PCB、`.ioc` 对账 |
+| `ecad_sch_emit` | 从手写模型（`source.project.json`）直出原理图：模型 → 写出器 → 8 条判据 → 端点对账；不依赖 tscircuit（写盘） |
 | `ecad_sch_redraw` | 重画：读图 → 网表 → 华秋 builder 写新图，附 8 条判据与引脚分区对账（写盘，默认拒绝覆盖） |
 | `ecad_sch_review` | 一键评审：读图 → 规则检查 → 与 `.ioc` 对账 → 配置草案 |
 | `ecad_sch_to_ioc` | 把连接转成 `.ioc` 配置草案（建议 + 置信度，软件模拟单独列） |
@@ -155,7 +169,7 @@ dsh plugin --profile desktop add dsh-ecad
   hardware/
     circuit/                tscircuit 源与产物（index.circuit.tsx、dist/）
     kicad/                  生成的 KiCad 工程（每次构建重写，只读）
-    schematic/              手绘层（schematic.kicad_sch，不被构建覆盖）
+    schematic/              源与手绘层：source.project.json（手写模型）/ schematic.kicad_sch（手绘层，不被构建覆盖）
     libs/                   从 KiCad 库或立创导入的封装、符号、3D 模型
     out/                    Gerber、STEP、GLB、PNG、DXF、BOM
   .dsh-stm32/               工作区索引与备份（两个插件共用）
@@ -224,6 +238,7 @@ tscircuit、poppler）各自保留其许可证。
 - [使用与维护指南](docs/reading-guide.md)
 - [开发笔记](docs/development-notes.md)（硬件侧条目 S90 起；S1–S89 属于拆分前的固件侧）
 - [原理图流水线](docs/schematic-pipeline.md)（读图 → 网表 → 重画 → 体检）
+- [手写模型格式](docs/source-project.md)（`source.project.json`：器件、网络、功能块、自检与三个坑）
 - [tscircuit 依赖审计](docs/tscircuit-audit.md)（哪些地方还挂着它、按阶段怎么摘）
 - [从网表建板](docs/pcb-from-netlist.md)（T7 P2 实验：kicad-cli 网表 → pcbnew 落封装/赋网络/板框）
 - [D_NFC 封装覆盖](docs/pcb-footprint-coverage.md)（官方库命中 12/15，缺的 3 个靠旧板内嵌封装兜底）

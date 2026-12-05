@@ -1,4 +1,4 @@
-# 原理图 / PCB 改进计划状态（截至 S278）
+# 原理图 / PCB 改进计划状态（截至 S280）
 
 这份文档回答一件事：`01-六阶段` 与 `T0–T7` 里，哪些已经落地并有验收证据，哪些还没做、缺的是什么。结论只引用仓库里能复跑的命令与数字，不写「应该可以」。
 
@@ -23,6 +23,7 @@
 
 | 工具统一 `ecad_` 前缀（S276） | 43 个 `stm32_*` 改名，`stm32_ecad_*` 折成 `ecad_*`；codemod 改 38 文件 400 处，`lib/` 由 `npm run build` 重生成 | `node test/run-units.mjs` 356 条；`src` 无 `_TOOL = "stm32_`；README 与注册集合仍双向一致 |
 | 工具契约与规则落位（S278） | `tools/ecad.ts` 补 `points`/`unconnected`；`tools/pcb.ts` 补 netgate 的 `hand`、8 处 `output.render` 改两参数、autoroute 规则目录改成板子所在目录并补兄弟 `.kicad_pro` | `node test/run-units.mjs` 356 条全绿；snake-console 实测 krt `openNets=0`，DRC 494→57（0 unconnected） |
+| source 直出原理图（S280） | `src/engine/schematic/source.ts`（模型 + 22 条自检 + `sourceToEmitModel`）、`source-pipeline.ts`（gate + 端点对账）、`ecad/pcb/source-board.ts`（模型 → 摆放输入）、`tools/sch-emit.ts`（`ecad_sch_emit`）、`design.ts` 的 source 前置分支与 `designRequiresRuntime`、`ecad_init` 的 source 口径 | `node test/run-units.mjs` 375 条全绿；新增 `source-emit-units` 7 / `source-pipeline-units` 3 / `pcb-source-units` 9；夹具 5 器件 6 网出图后 kicad-cli 网表端点集合与源完全相等；CLI 重跑逐字节一致 |
 | 事件流认新前缀（S277） | `tool-events.ts` 的 `TOOL_EVENT_PREFIXES`（`ecad_` 与 `stm32_`） | `node test/event-bus-units.test.mjs` 16 条 |
 | IPC `no handler` 文案按实测改写（S277） | `ipc-script.ts` 的 `no_board()`：板子开着也报同一句 → 写清「这一版不提供」，不写推断 | `node test/ipc-script-units.test.mjs` 3 条（多一条断言） |
 

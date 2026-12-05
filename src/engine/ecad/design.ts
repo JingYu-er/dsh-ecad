@@ -22,6 +22,8 @@ import { readReference } from "./pcb/reference.js";
 import { buildBoardFromSchematic, fillZones } from "./pcb/netlist-board.js";
 import { ecadRuntimeDir, runtimeReady } from "./runtime.js";
 import { countCopperLayers, druFloorForLayers, ensureDesignRules } from "./pcb/rules.js";
+import { findSourceFile, formatDiagnostics } from "../schematic/source.js";
+import { runSourcePipeline } from "../schematic/source-pipeline.js";
 import type { EcadToolchain } from "./toolchain.js";
 import type { EcadWorkspace } from "./tsci.js";
 
@@ -122,6 +124,16 @@ export function netlistAcceptance(input: {
   return "accept";
 }
 
+/** 这次设计是否真的要用 tscircuit 运行时。
+ *
+ * 有 .kicad_sch 或手写模型（source.project.json）时，建板整条路都在 KiCad 侧走完，
+ * 再逼用户先备好 tscircuit 依赖既没必要、也让 source 模式显得仍然依赖它（S280）。
+ */
+export function designRequiresRuntime(workspace: EcadWorkspace): boolean {
+  if (findSourceSchematic(workspace) !== "") return false;
+  return findSourceFile(workspace.root) === null;
+}
+
 export function choosePcbSource(
   workspace: EcadWorkspace,
   envValue: string | undefined,
@@ -170,7 +182,34 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
   let pcbFile = "";
   let schematicFile = "";
   if (pcbSource === "netlist") {
-    const source = findSourceSchematic(workspace, request.schematicFile);
+    let source = findSourceSchematic(workspace, request.schematicFile);
+    if (source === "") {
+      // 没有 .kicad_sch 但有手写模型（source.project.json）时先出图（S280）：
+      // 出图、闸门、端点对账都在流水线里做完，这里只把产物交给同一条网表建板路，
+      // 后面几步因此不用区分「图是手画的还是刚生成的」。
+      if (findSourceFile(workspace.root) !== null) {
+        const emitStep = Date.now();
+        const emitted = await runSourcePipeline({ projectDir: workspace.root, outDir: workspace.kicadDir });
+        notes.push(...emitted.warnings);
+        record(
+          "构建",
+          emitted.ok,
+          emitted.ok
+            ? "手写模型出图（" + String(emitted.stats?.parts ?? 0) + " 件 / " + String(emitted.stats?.nets ?? 0) + " 网 / "
+              + String(emitted.stats?.blocks ?? 0) + " 块；" + (emitted.parity?.summary ?? "未对账") + "）"
+            : formatDiagnostics(emitted.diagnostics),
+          emitStep,
+        );
+        if (!emitted.ok || emitted.schematicPath === undefined) {
+          return {
+            ok: false,
+            error: "手写模型出图失败：" + formatDiagnostics(emitted.diagnostics),
+            steps, kicadDir: "", pcbFile: "", schematicFile: "", notes,
+          };
+        }
+        source = emitted.schematicPath;
+      }
+    }
     if (source === "") {
       record("构建", false, "找不到原理图：先用 ecad_sch_redraw 生成，或把 .kicad_sch 放进 hardware/", started);
       return { ok: false, error: "找不到原理图", steps, kicadDir: "", pcbFile: "", schematicFile: "", notes };

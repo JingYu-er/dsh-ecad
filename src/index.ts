@@ -4,8 +4,8 @@
  * 结构：L0 engine/subprocess-runner（进程）→ L1 engine/*（纯逻辑）→
  *      L3 tools/*（模型可见工具）← 本文件只做装配。
  *
- * 这个插件只做硬件侧：tscircuit 原理图与库、KiCad PCB、ERC/DRC/DFM、BOM 与成本、
- * 叠层阻抗、EMC、机械、Gerber 与 3D。固件侧的编译、烧录、调试在 dsh-ecad。
+ * 这个插件只做硬件侧：原理图（手写模型直出，或旧路 tscircuit）、KiCad PCB、ERC/DRC/DFM、
+ * BOM 与成本、叠层阻抗、EMC、机械、Gerber 与 3D。固件侧的编译、烧录、调试在 dsh-stm32。
  */
 
 import { registerEcadTools } from "./tools/ecad.js";
@@ -13,6 +13,7 @@ import { registerPcbTools } from "./tools/pcb.js";
 import { registerPdfTools } from "./tools/pdf.js";
 import { registerSchematicTools } from "./tools/schematic.js";
 import { registerSchRedrawTool } from "./tools/sch-redraw.js";
+import { registerSchEmitTool } from "./tools/sch-emit.js";
 import { registerSchEditTools } from "./tools/sch-edit.js";
 import { registerSchDrawTools } from "./tools/sch-draw.js";
 import { registerImportTools } from "./tools/import-circuit.js";
@@ -66,6 +67,7 @@ export function apply(ctx: DshContext): void {
   // 硬件侧工具：原理图、PCB、制造文件、3D、BOM 与成本、叠层与 EMC、机械
   registerSchematicTools(toolsCtx);
   registerSchRedrawTool(toolsCtx);
+  registerSchEmitTool(toolsCtx);
   registerSchEditTools(toolsCtx);
   registerSchDrawTools(toolsCtx);
   registerImportTools(toolsCtx);

@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "projectName": "source-min",
+  "title": "手写 source 最小工程",
+  "parts": [
+    {
+      "ref": "U1",
+      "libId": "MCU_ST_STM32F1:STM32F103C8Tx",
+      "value": "STM32F103C8Tx",
+      "footprint": "Package_QFP:LQFP-48_7x7mm_P0.5mm"
+    },
+    {
+      "ref": "R1",
+      "libId": "Device:R",
+      "value": "10k",
+      "footprint": "Resistor_SMD:R_0603_1608Metric"
+    },
+    {
+      "ref": "R2",
+      "libId": "Device:R",
+      "value": "1k",
+      "footprint": "Resistor_SMD:R_0603_1608Metric"
+    },
+    {
+      "ref": "C1",
+      "libId": "Device:C",
+      "value": "100nF",
+      "footprint": "Capacitor_SMD:C_0603_1608Metric"
+    },
+    {
+      "ref": "J1",
+      "libId": "Connector_Generic:Conn_01x02",
+      "value": "Conn_01x02",
+      "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
+    }
+  ],
+  "nets": [
+    {
+      "name": "+3V3",
+      "pins": [
+        "U1.48",
+        "R1.1",
+        "J1.1"
+      ]
+    },
+    {
+      "name": "GND",
+      "pins": [
+        "U1.23",
+        "U1.35",
+        "U1.47",
+        "C1.2",
+        "J1.2"
+      ]
+    },
+    {
+      "name": "NRST",
+      "pins": [
+        "U1.7",
+        "C1.1"
+      ]
+    },
+    {
+      "name": "LED",
+      "pins": [
+        "R1.2",
+        "R2.1"
+      ]
+    },
+    {
+      "name": "KEY",
+      "pins": [
+        "R2.2",
+        "U1.10"
+      ]
+    },
+    {
+      "name": "BOOT0",
+      "pins": [
+        "U1.44"
+      ],
+      "noConnect": true
+    }
+  ]
+}

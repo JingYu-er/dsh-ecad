@@ -56,6 +56,7 @@ const suites = [
   "datasheet-units.test.mjs",
   "ecad-autobuild-units.test.mjs",
   "ecad-units.test.mjs",
+  "pcb-source-units.test.mjs",
   "deliver-units.test.mjs",
   "layers-units.test.mjs",
   "bus-units.test.mjs",
@@ -81,6 +82,8 @@ const suites = [
   "schema-subset-units.test.mjs",
   "tool-contract-units.test.mjs",
   "schematic-units.test.mjs",
+  "source-emit-units.test.mjs",
+  "source-pipeline-units.test.mjs",
   "session-context-units.test.mjs",
   "web-api-units.test.mjs",
 ];

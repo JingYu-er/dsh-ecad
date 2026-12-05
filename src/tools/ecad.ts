@@ -17,7 +17,8 @@ import { exportStep, findUnnamedNets, runDrc, runErc, type KicadReport } from ".
 import { checkDfm, druRulesForLayers, fabRulesForLayers, writeDru } from "../engine/ecad/dfm.js";
 import { countCopperLayers } from "../engine/ecad/pcb/rules.js";
 import { exportEmbeddedLibraries } from "../engine/ecad/libs.js";
-import { runEcadDesign } from "../engine/ecad/design.js";
+import { designRequiresRuntime, runEcadDesign } from "../engine/ecad/design.js";
+import { findSourceFile } from "../engine/schematic/source.js";
 import { ensureProjectRuntime } from "../engine/ecad/runtime.js";
 import { exportFabrication } from "../engine/ecad/fabrication.js";
 import { precheckFootprints } from "../engine/ecad/padprecheck.js";
@@ -134,7 +135,7 @@ export function registerEcadTools(ctx: DshContext): void {
   ctx.tools.register({
     name: ECAD_INIT_TOOL,
     description:
-      "初始化硬件工作区：在 hardware/ 下建 circuit/（tscircuit 工程）、kicad/、libs/、out/ 并写 package.json。不装依赖，装依赖按提示执行 npm install。",
+      "初始化硬件工作区：在 hardware/ 下建 circuit/、kicad/、libs/、out/。有手写模型（hardware/schematic/source.project.json）时只建目录，不写 tscircuit 工程骨架；没有手写模型时按旧路写 circuit/package.json（不装依赖）。",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -171,7 +172,7 @@ export function registerEcadTools(ctx: DshContext): void {
           notes: string[];
         };
         if (!result.ok) return [{ type: "text", text: "初始化失败：" + result.error }];
-        const lines = ["工作区：" + result.root, "tscircuit 工程：" + result.circuitDir];
+        const lines = ["工作区：" + result.root, "工程目录：" + result.circuitDir];
         lines.push(result.nodeModulesReady ? "依赖：已安装" : "依赖：未安装，先在该目录执行 npm install（约 730 MB）");
         if (result.created.length > 0) lines.push("新建：" + result.created.join("、"));
         lines.push(result.entries.length > 0 ? "入口：" + result.entries.join("、") : "入口：还没有 *.circuit.tsx");
@@ -197,10 +198,12 @@ export function registerEcadTools(ctx: DshContext): void {
       }
       const toolchain = locateEcadToolchain();
       const workspace = workspaceOf(project.dir);
-      const init = initEcadWorkspace(workspace);
+      const source = findSourceFile(project.dir);
+      const init = initEcadWorkspace(workspace, source === null ? {} : { skipCircuitPackage: true });
       const installed = existsSync(join(workspace.circuitDir, "node_modules", "tscircuit"));
       const notes: string[] = [...toolchain.toolchain?.notes ?? []];
       if (toolchain.toolchain === null) notes.push(toolchain.error);
+      if (source !== null) notes.push("找到手写模型：" + source + "（source 模式：circuit/ 只是占位，不需要 tscircuit 依赖）");
       if (installed) notes.push("node_modules 占用 " + String(Math.round(dirSizeBytes(join(workspace.circuitDir, "node_modules")) / 1048576)) + " MB");
       return {
         ok: init.ok,
@@ -1151,8 +1154,11 @@ export function registerEcadTools(ctx: DshContext): void {
       const located = locateEcadToolchain();
       if (located.toolchain === null) return { ...empty, error: located.error };
       const workspace = workspaceOf(project.dir);
-      const runtime = await ensureProjectRuntime({ subprocess: ctx.subprocess, circuitDir: workspace.circuitDir, signal: exec.signal });
-      if (!runtime.ok) return { ...empty, error: runtime.error };
+      // 只在真正要跑 tscircuit 时才准备它的依赖：有 .kicad_sch 或手写模型时不必备（S280）。
+      if (designRequiresRuntime(workspace)) {
+        const runtime = await ensureProjectRuntime({ subprocess: ctx.subprocess, circuitDir: workspace.circuitDir, signal: exec.signal });
+        if (!runtime.ok) return { ...empty, error: runtime.error };
+      }
       const result = await runEcadDesign({
         subprocess: ctx.subprocess,
         toolchain: located.toolchain,

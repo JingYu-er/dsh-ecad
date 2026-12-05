@@ -71,7 +71,12 @@ export interface InitResult {
  * 依赖安装单独一步（`npm i` 约 730 MB），失败也不影响后续重试；这里只保证
  * 目录与 package.json 就位，`tsci build` 前再检查 node_modules。
  */
-export function initEcadWorkspace(workspace: EcadWorkspace): InitResult {
+export interface InitOptions {
+  /** 有手写模型（source.project.json）时不写 circuit/package.json：source 模式不需要 tscircuit 工程骨架（S280）。 */
+  readonly skipCircuitPackage?: boolean;
+}
+
+export function initEcadWorkspace(workspace: EcadWorkspace, options: InitOptions = {}): InitResult {
   const created: string[] = [];
   try {
     for (const dir of [workspace.root, workspace.circuitDir, workspace.kicadDir, workspace.libsDir, workspace.outDir]) {
@@ -81,7 +86,7 @@ export function initEcadWorkspace(workspace: EcadWorkspace): InitResult {
       }
     }
     const pkgPath = join(workspace.circuitDir, "package.json");
-    if (!existsSync(pkgPath)) {
+    if (options.skipCircuitPackage !== true && !existsSync(pkgPath)) {
       const pkg = {
         name: "dsh-ecad-circuit",
         private: true,
