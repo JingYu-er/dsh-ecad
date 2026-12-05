@@ -28,15 +28,15 @@ P2 第一版的板是「摆好 + 赋网 + 板框」，93 unconnected、35 cleara
 | --- | --- | --- |
 | 1. 放置考虑封装外形 | 已满足 | `pcbnew-build.py --repack`：copper_edge 30→0、silk_overlap 3→0；shorting 8→4，且源板本身 7 条（t5/t6 封装内部重叠），剩余是封装几何而非摆放 |
 | 2. 接上 KRT 布线 | 已满足 | 重排板 `routed 25` 网、`vias 170`、`open 0`、`open_nets []`，107.4 s |
-| 3. 子进程环境端到端 | 已接进入口（S255） | `design.ts` 新增 `DSH_ECAD_PCB_SOURCE=netlist` 分支：找图 → 导网表 → 建板 → KRT → 填铜；`node test/netlist-board-units.test.mjs` 4 条覆盖参数与解析。本会话 node `spawnSync` 恒 `EPERM`，真链路仍以手工命令为证 |
+| 3. 子进程环境端到端 | 已满足（S255 接入口，S269 在插件运行时复核） | `design.ts` 新增 `DSH_ECAD_PCB_SOURCE=netlist` 分支：找图 → 导网表 → 建板 → KRT → 填铜；`netlist-board-units` 8 条覆盖参数与解析。插件里 `stm32_ecad_design` 真跑：步骤全 OK（构建 9.3 s、ERC 0 错 / 6 警、DRC 0 错 / 2 警、STEP 94 KB、Gerber 22 个），说明宿主进程能起 tscircuit / kicad-cli / python 子进程；agent shell 里的 `spawn EPERM` 只是命令沙箱，不是插件运行时 |
 | 4. 与 tscircuit 产物分区等价 | 已满足（S256） | `scripts/pcb-partition.mjs` 比 `hardware/D_NFC.kicad_pcb`（tscircuit 产物）与网表建板：两侧 43 件 / 29 网 / 122 焊盘，`partitionDiff.ok = true` |
 
 还有一步不是条件但必须补：布线器只画 zone 边界不填铜，kicad-cli 会因此报 7 unconnected。新增 `scripts/pcbnew-fill.py` 补填铜后为 0；剩下的 1219 条是没写 `.kicad_dru` 的口径差，而设计流水线本来在布线前写规则（`design.ts:117`）。
 
 ## 还缺什么
 
-- **P3 默认切换**：已切（S261）——未设置 `DSH_ECAD_PCB_SOURCE` 时按 auto：有原理图走网表，网表建板失败或出现跳过件时自动回退 tscircuit 并记 note；显式 `netlist` 的失败仍报错，不悄悄换路。布局损失已由 S260 解决（43 件位置 worst 0.0000 mm、板框一致、分区 43/29/122 等价）。回滚开关：`DSH_ECAD_PCB_SOURCE=tscircuit`。唯一未取证的是插件运行时里的整套 `ecad_design`（本会话 `spawnSync` 恒 `EPERM`），因此状态是「代码与手工链已验、运行时待观察」。
+- **P3 默认切换**：已切（S261）——未设置 `DSH_ECAD_PCB_SOURCE` 时按 auto：有原理图走网表，网表建板失败或出现跳过件时自动回退 tscircuit 并记 note；显式 `netlist` 的失败仍报错，不悄悄换路。布局损失已由 S260 解决（43 件位置 worst 0.0000 mm、板框一致、分区 43/29/122 等价）。回滚开关：`DSH_ECAD_PCB_SOURCE=tscircuit`。**S268 修掉一个让 auto 名存实亡的 bug**：`findSourceSchematic` 在 `workspace.root` 上又拼了一层 `hardware`，而 `planEcadWorkspace` 的 `root` 本来就是 `hardware/`——真实布局里永远找不到图，于是每次都悄悄走旧路。S269 起按 `hardware/schematic` → `hardware/` → `kicad/` 找，`node -e` 探针在 demo 上判为 `netlist`；原测试手拼 workspace 恰好掩盖了这处错位，已改成用 `planEcadWorkspace` 造形状。
 - **P4 拔依赖**：已做（S258、S259、S262）——`design.ts` 把 `tsci.js` 改成旧路动态导入（走网表路时后端不加载）；`autobuild.ts` 的依赖拦截只看 tscircuit 模式；`runtime.ts` 删除 `npm install` 段，插件不再代装 730 MB 依赖，旧路缺运行时时 `design.ts` 直接给结论而不是跑一次注定失败的构建。三条都有守卫测试。
-- **P4 未做：`circuit.json` 消费面**。BOM、放置、布线/电源树、网表对账、面板、库名还原、立创编号、导入差异共 8 个下游仍以 `circuit.json` 为事实源（清单与行号在 `docs/tscircuit-audit.md` 第 3c/4 节）。替换它们需要一份等价自产网表（`source_component`/`pcb_component`/net 名），不是删几行能完的事；因此在「不再安装、不再默认构建 tscircuit」之后停手，而不是把可用的 BOM/面板一起弄坏。
+- **P4 的 `circuit.json` 消费面：能迁的已迁，剩下的已决定弃置**。S265 让 BOM、S267 让放置 / 网表对账 / 简述 / 面板都改成「有 `circuit.json` 先读它，没有就从原理图取数」。剩下三个下游**弃置**（口径同 `docs/tscircuit-detach.md`）：`normalize.ts`（从 `model_step_url` 还原 tscircuit 生成封装名、把官方封装复制进 `hardware/libs/footprints`）——新路的封装名本来就是 `Lib:Name`，没有可还原的东西；`import.ts`（把 KiCad 板改动写回 `hardware/circuit/index.circuit.tsx`）——它的产物是 tscircuit 源文件，旧路不再是事实源；`jlcpcb.ts`（从 `.circuit.tsx` 读 `footprint=jlcpcb:C<编号>` 并把内嵌封装抽成 `libs/footprints/jlcpcb_<编号>.pretty`）——原理图没有立创编号字段，物理上还原不出来。这三条不做，不是待办。另：在线内核（T4/T5 华秋 HQSCH）同样弃置，理由与证据见 `docs/hqsch-probe.md`（本机无该服务，符号已由 KiCad 官方库 + `symbol-map` 覆盖 43 位号 / 15 封装，官方命中 12）。
 - **分页的开启方式**：`emit` 只在模型带 `pagination` 时按页拆，一键设计（`design.ts`）还没有「超过 N 个器件就自动开」的开关——是否自动分页属于出图策略，等真实工程嫌挤再定。另：端口是**块级过给**的，个别子页会开出本页用不到的端口（根图纸上是一条悬空 pin，不影响网表，读图时会看到）。
 - **第 4 条对账**：已做（S256）——`scripts/pcb-partition.mjs` 比的是真板（旧 `D_NFC.kicad_pcb` vs 网表建出的板），43 件 / 29 网 / 122 焊盘完全等价。注意它比的是**分区**不是布局，布线质量另算。
