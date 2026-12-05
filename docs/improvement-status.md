@@ -32,5 +32,5 @@ P2 第一版的板是「摆好 + 赋网 + 板框」，93 unconnected、35 cleara
 ## 还缺什么
 
 - **P3 默认切换**：分支已就位、四个条件已满足，`DSH_ECAD_PCB_SOURCE=auto` 可按工程自动选路（`choosePcbSource`），但**默认仍是 tscircuit**。切之前至少要拿一个真实工程在插件运行时里跑整套 `ecad_design`（本会话 `spawnSync` 恒 `EPERM`，只有手工链证据），并确认没有原理图的旧工程会得到清晰报错而不是空板。
-- **P4**：已做第一步（S258）——`design.ts` 把 `tsci.js` 改成旧路动态导入，走网表路时整个 tscircuit 后端不加载，并有守卫测试读编译产物。真正的删除（`tsci.ts`/`runtime.ts`/`autobuild.ts` 调用与 `circuit.json` 读取）仍要等插件运行时里的整套构建验证；清单见 `docs/tscircuit-audit.md` 第 5 节。
-- **第 4 条对账**：D_NFC 的网表分区已经等价（T2），但那是原理图 vs 原理图；tscircuit 产物 vs 网表建板的板级对账还没做。
+- **P4**：已做两步（S258、S259）——`design.ts` 把 `tsci.js` 改成旧路动态导入，走网表路时整个 tscircuit 后端不加载；`autobuild.ts` 的「依赖没装」拦截也收窄成只看 tscircuit 模式。两处都有守卫测试，后者读编译产物断言「先问来源、再问依赖」。真正的删除（`tsci.ts`/`runtime.ts`/`autobuild.ts` 调用与 `circuit.json` 读取）仍要等插件运行时里的整套构建验证；清单见 `docs/tscircuit-audit.md` 第 5 节。
+- **第 4 条对账**：已做（S256）——`scripts/pcb-partition.mjs` 比的是真板（旧 `D_NFC.kicad_pcb` vs 网表建出的板），43 件 / 29 网 / 122 焊盘完全等价。注意它比的是**分区**不是布局，布线质量另算。

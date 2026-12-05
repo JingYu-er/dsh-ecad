@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join } from "node:path";
 
 import type { SubprocessService } from "../../types.js";
-import { runEcadDesign, type DesignResult } from "./design.js";
+import { choosePcbSource, runEcadDesign, type DesignResult } from "./design.js";
 import type { EcadToolchain } from "./toolchain.js";
 import { runtimeReady } from "./runtime.js";
 import type { EcadWorkspace } from "./tsci.js";
@@ -184,7 +184,9 @@ export async function runAutoBuild(request: AutoBuildRequest): Promise<AutoBuild
   const state = readAutoState(workspace.projectDir);
   const decision = decideAutoBuild({ dirty, state, now, turn: request.turn, minIntervalMs: request.minIntervalMs });
   if (!decision.go) return { ran: false, reason: decision.reason, ok: false, error: "", durationMs: 0, design: null };
-  if (!existsSync(join(workspace.circuitDir, "node_modules", "tscircuit", "cli.mjs"))) {
+  // 走网表建板时不需要 tscircuit 运行时：它只属于旧路的依赖（S259）。
+  if (choosePcbSource(workspace, process.env["DSH_ECAD_PCB_SOURCE"]) === "tscircuit"
+    && !existsSync(join(workspace.circuitDir, "node_modules", "tscircuit", "cli.mjs"))) {
     return { ran: false, reason: "依赖还没装：先在一键设计里确认安装共享运行时", ok: false, error: "", durationMs: 0, design: null };
   }
   const started = Date.now();
