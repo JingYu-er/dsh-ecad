@@ -94,6 +94,8 @@ Nothing is guessed: `jlcpcb:C<code>` in the source decides the BOM part, the foo
 | --- | --- |
 | `stm32_pcb_place` | netlist-driven placement with courtyard gaps |
 | `stm32_pcb_autoroute` | KiCadRoutingTools routing, dry run by default, backup before apply |
+| `stm32_pcb_ortho` | diagonal-share check; lists long diagonals that could become L-shaped and what blocks them (read-only) |
+| `stm32_pcb_widen` | widen thin tracks toward the target width; lists the ones that do not fit, plan only until `apply` |
 | `stm32_pcb_route` | legacy nearest-neighbour router, kept for comparison |
 | `stm32_pcb_ipc` | official KiCad IPC; opens `pcbnew` and waits when KiCad is not running |
 | `stm32_pcb_render` | board SVG with layer toggles |

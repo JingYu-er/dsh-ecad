@@ -1,4 +1,4 @@
-# 原理图 / PCB 改进计划状态（截至 S267）
+# 原理图 / PCB 改进计划状态（截至 S275）
 
 这份文档回答一件事：`01-六阶段` 与 `T0–T7` 里，哪些已经落地并有验收证据，哪些还没做、缺的是什么。结论只引用仓库里能复跑的命令与数字，不写「应该可以」。
 
@@ -6,6 +6,7 @@
 
 | 项 | 落点 | 验收 |
 | --- | --- | --- |
+| 工具清单与 README 双向一致 | `test/schema-subset-units.test.mjs`：从 `README.md` 抽 `stm32_*` / `ecad_*` 名字与注册集合互校，不再写死数量 | `node test/schema-subset-units.test.mjs` 2 条；补上漏写的 `stm32_pcb_ortho` / `stm32_pcb_widen`（中英双份） |
 | T1 网表模型 | `src/engine/schematic/netlist.ts`：`SnapshotPart/SnapshotNet`、`snapshotOf`、`diffSnapshots`、`partitionDiff`（忽略网名，按二部图连通簇比电连接） | `node test/netlist-units.test.mjs` 10 条；`scripts/netlist-baseline.mjs` 生成夹具基线 |
 | T2 D_NFC 逐引脚对账 | `test/fixtures/kicad-10-d-nfc/`（原理图 3 页 + 网表基线）；`scripts/netlist-parity.mjs` 自带 s-expr 解析 | kicad-cli 导出的源图/重画图网表：两侧 33 网 / 123 引脚、分区等价（命令见 `docs/schematic-pipeline.md`） |
 | T3 唯一写入口 | `src/engine/schematic/emit.ts`（vendored 华秋 builder）；`redraw.ts` 归块与空 Value 兜底；工具 `ecad_sch_redraw` | 夹具 D_NFC：43 器件、跳过 1（J1 机械符号无 unit）、6 功能块、123 标签、`deterministic: true`、8 条判据全过；`node test/emit-units.test.mjs` 21 条、`redraw-units` 4 条、`sch-redraw-tool` 2 条。S262 复跑：网表引脚归属差异 0 条、网络无增删、分区等价；器件侧只剩 `sheet` 路径（单页重画必然）与跳过的 J1。**S264 第三方裁判复核**：`kicad-cli sch export netlist` 分别导源图与重画图，`node scripts/netlist-parity.mjs src.net new.net` → `ok: true`、两侧各 33 网 / 123 引脚、`changes: []` |

@@ -195,7 +195,14 @@ async function collectTools() {
 
 test("schema 子集：全部工具的参数与输出都只用宿主 0.2.2 放行的关键字", async () => {
   const tools = await collectTools();
-  assert.equal(tools.length, 54, "注册到的工具数与 README 不一致（实际 " + String(tools.length) + "）");
+  // 工具总数不写魔法数字：从 README.md 反推，双向比对。
+  // 原来这里是一个写死的数字，加工具时忘了改它，干净 clone 上的 CI 会直接失败；
+  // 更糟的是同尺寸改动可能被 git 的 stat 缓存掩盖，git status 都看不见。
+  const readme = readFileSync(new URL("../README.md", import.meta.url), "utf8");
+  const mentioned = new Set([...readme.matchAll(/`((?:stm32|ecad)_[a-z0-9_]+)`/g)].map((m) => m[1]));
+  const registered = new Set(tools.map((t) => t.name));
+  assert.deepEqual([...registered].filter((n) => !mentioned.has(n)), [], "README 里没有这些工具");
+  assert.deepEqual([...mentioned].filter((n) => !registered.has(n)), [], "README 里写了未注册的工具名");
   const problems = [];
   for (const def of tools) {
     for (const violation of schemaViolations(def.parameters)) problems.push(def.name + " [parameters] " + violation);

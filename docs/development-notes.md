@@ -1,3 +1,13 @@
+### 二百六十八、工具数不写魔法数字，让 README 当唯一清单（S275）
+
+判断：`test/schema-subset-units.test.mjs` 里有一句 `assert.equal(tools.length, 54, "…与 README 不一致")`。加第 55 个工具时没人改它，干净 clone 上这条直接红：`expected: 54, actual: 55`。它还顺带暴露两件事：① `README.md` 工具表漏了 `stm32_pcb_ortho` 与 `stm32_pcb_widen`（缺的不止新加的那一个）；② 这处数字改动曾被 git 的 stat 缓存掩盖——工作区是 55、HEAD 是 54、两版长度相同，`git status` 与 `git diff` 都当作没改过，只有 `git hash-object` 与 `git ls-files -s` 对不上。
+
+改法：断言改成双向比对——从 `README.md` 抽出所有反引号里的 `stm32_*` / `ecad_*` 名字，与注册到的工具集合互校：注册了但 README 没写、README 写了但没注册，两种都红。README 于是成为唯一清单，加工具必须同时写表。缺的两行补上，中英双份各补。
+
+教训：清单类的断言别写数量，写集合关系；数量会在第 N 次忘记时失效，集合关系每次都能指出「谁缺了」。另外 `git status` 不是真相——同尺寸的内容差异会被 stat 缓存吃掉，怀疑时用 `git hash-object` 对 `git ls-files -s`。
+
+证据：`node test/schema-subset-units.test.mjs` 2/2；`node test/run-units.mjs` 356 通过 0 失败（exit 0）；`npx tsc -p tsconfig.json` 干净。
+
 ### 二百六十六、IPC 的第一句失败信息，要带版本（S272）
 
 判断：`stm32_pcb_ipc` 在这里只回一句 `ApiError: … no handler available for request of type kiapi.common.commands.GetOpenDocuments`。翻 kipy 才看清 `get_board()` 内部就是 `get_open_documents()`，所以这句话既可能是「没开 PCB 编辑器」，也可能是「这版 KiCad 没注册这条命令」（同一份 build 上 `GetDocumentModifiedState` 也缺 handler）。两者下一步完全不同，而原来的失败信息里没有版本，分不出来。
