@@ -41,6 +41,8 @@ cd dsh-ecad
 node scripts/emit-d-nfc.mjs --keep
 ```
 
+插件里同一个写出器由 `ecad_sch_redraw` 暴露：给工程目录与输出目录，返回三条产物路径、器件统计、8 条判据与引脚分区对账；输出目录已存在时默认拒绝，`overwrite=true` 才清空。
+
 脚本做四件事：读 `../hardware/D_NFC.kicad_sch` → 重画到 `tmp/emit-d-nfc/run1` → 再画一次比字节（验证确定性）→ 读回新图做网表对账 + 8 条判据。kicad-cli 导网表在 node 里会 `EPERM`（沙箱挡子进程），脚本把它记成 `unavailable` 而不是失败；手工复核：
 
 ```bash

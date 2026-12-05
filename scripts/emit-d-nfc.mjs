@@ -23,6 +23,7 @@ import { readSchematic } from "../lib/engine/schematic/model.js";
 import { diffSnapshots, describeDiff, partitionDiff, snapshotOf } from "../lib/engine/schematic/netlist.js";
 import { readKicadNetlist } from "./netlist-parity.mjs";
 import { emitSchematic } from "../lib/engine/schematic/emit.js";
+import { buildEmitModel } from "../lib/engine/schematic/redraw.js";
 import { checkSchematicFile } from "../lib/engine/schematic/gate.js";
 import { loadUpstreamBuilder } from "../lib/engine/schematic/upstream.js";
 
@@ -51,32 +52,9 @@ mkdirSync(outRoot, { recursive: true });
 
 const before = snapshotOf(readSchematic(source).report);
 
-/** 位号前缀 → 功能块；与 emit.ts 的缺省归块保持一致的语义，但这里显式给块与说明。 */
-const BLOCKS = [
-  ["主控与外设", "主控及其就近去耦，电源与复位引脚按网络名集中标注", /^(U|C)/u],
-  ["无源与去耦", "阻容感本体，按网络标签直连，不为凑版面画长导线", /^(R|L|FB)/u],
-  ["时钟", "晶振与负载电容，走最短标签", /^(Y|X)/u],
-  ["接口与连接", "对外连接器与保护器件", /^(J|CN|USB)/u],
-  ["按键", "人机按键与上拉", /^(SW|K)/u],
-  ["指示与保护", "指示灯与保护二极管", /^(D|LED)/u],
-  ["开关", "开关管与基极限流", /^(Q|T)/u],
-];
-
-const model = {
-  projectName: "D_NFC",
-  title: "D_NFC 重新绘制",
-  paper: before.parts.length <= 12 ? "A4" : before.parts.length <= 40 ? "A3" : "A2",
-  parts: before.parts.map((part) => ({
-    ref: part.ref,
-    libId: part.libId,
-    // 旧图里不少器件 Value 是空的（tscircuit 导出没写值）；用符号名兜底，
-    // 空 Value 在闸门里算硬错，而符号名至少能让人看出这是什么件。
-    value: part.value.trim() === "" ? part.libId.slice(part.libId.indexOf(":") + 1) : part.value,
-    footprint: part.footprint,
-  })),
-  nets: before.nets.map((net) => ({ name: net.name, pins: [...net.pins] })),
-  blocks: BLOCKS.map(([name, description]) => ({ name, description })),
-};
+// 归块、纸张分档、空 Value 兜底都在 redraw.ts：脚本与产品共用一份规则，
+// 免得脚本里改对了、工具里还是老行为，同一张图两个结果。
+const model = buildEmitModel(before, { projectName: "D_NFC", title: "D_NFC 重新绘制" });
 
 /** 层次图的自定义符号散落在各子页里，按 sheets 顺序都交给写出器当候选源图。 */
 const sheets = before.sheets

@@ -12,6 +12,7 @@ import { registerEcadTools } from "./tools/ecad.js";
 import { registerPcbTools } from "./tools/pcb.js";
 import { registerPdfTools } from "./tools/pdf.js";
 import { registerSchematicTools } from "./tools/schematic.js";
+import { registerSchRedrawTool } from "./tools/sch-redraw.js";
 import { registerSchEditTools } from "./tools/sch-edit.js";
 import { registerSchDrawTools } from "./tools/sch-draw.js";
 import { registerImportTools } from "./tools/import-circuit.js";
@@ -64,6 +65,7 @@ export function apply(ctx: DshContext): void {
 
   // 硬件侧工具：原理图、PCB、制造文件、3D、BOM 与成本、叠层与 EMC、机械
   registerSchematicTools(toolsCtx);
+  registerSchRedrawTool(toolsCtx);
   registerSchEditTools(toolsCtx);
   registerSchDrawTools(toolsCtx);
   registerImportTools(toolsCtx);

@@ -80,6 +80,7 @@ dsh plugin --profile desktop add dsh-ecad
 | `ecad_sch_read` | 读图：图纸树、元件与引脚网络、网表、模块框图 |
 | `ecad_sch_pins` | 主控每个引脚的网络 + CubeMX 复用候选 |
 | `ecad_sch_check` | 规则检查（调试口/电源/BOOT0/缺值/网络冲突）+ 03-验收检查 8 条文本判据，可选与 PCB、`.ioc` 对账 |
+| `ecad_sch_redraw` | 重画：读图 → 网表 → 华秋 builder 写新图，附 8 条判据与引脚分区对账（写盘，默认拒绝覆盖） |
 | `ecad_sch_review` | 一键评审：读图 → 规则检查 → 与 `.ioc` 对账 → 配置草案 |
 | `ecad_sch_to_ioc` | 把连接转成 `.ioc` 配置草案（建议 + 置信度，软件模拟单独列） |
 | `stm32_sch_draw` | 手绘层：`seed` 拷底图；`wire`/`label`/`clone`/`move`/`remove`/`place`；写盘后用 `kicad-cli` 导网表校验 |

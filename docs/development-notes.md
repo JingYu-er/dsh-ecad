@@ -9342,6 +9342,14 @@ v0.1.7（2026-11-12）之后仓库里积了 100 个提交、S1–S89 一整条�
 - 验证：全量 **88 套件 / 1198 pass / 0 fail**、ACCEPTANCE OK、包体 2087.1 KB / 334 文件。
 - 教训：**符号里没有的信息要去封装与位号里找**，但找回来的结论要写进 warnings，让人知道这是推断而不是事实。
 
+### 一百四十一、重画不该藏在「读」里：写操作单独一个工具（S133）
+
+- 现象：`emitSchematic` 做完后只有演练脚本能用（`node scripts/emit-d-nfc.mjs`），插件里点不到；而把它塞进 `ecad_sch_read` 是不行的——读是只读事实，重画会调 builder、写三个文件、还会跑判据，副作用等级完全不同。
+- 落地：新工具 `ecad_sch_redraw`（`src/tools/sch-redraw.ts`）。参数只有工程、入口图、输出目录、图框、`preferSubset`、`overwrite`；返回产物路径 + 器件统计 + 8 条判据结果 + 引脚分区对账。归块与空 Value 兜底抽到 `src/engine/schematic/redraw.ts`，脚本与工具共用一份规则（`test/redraw-units.test.mjs` 4 条、`test/sch-redraw-tool.test.mjs` 2 条）。
+- 覆盖保护：输出目录已存在时默认拒绝，只有显式 `overwrite=true` 才清空——那张图可能是用户手改过的，重画一次就把改动抹掉，代价比多点一次高得多。
+- 验收：夹具 D_NFC 上 `stats.parts 43 / skipped 1（J1 机械符号）/ gate 8 判据全过 / 引脚分区等价`，端到端约 2.3 s。
+- 教训：**工具的副作用等级要写进工具边界**，不要因为「反正都在一个文件里」就把写操作混进读工具；参数名（outDir/overwrite）本身就是给用户的确认提示。
+
 ### 一百四十、原理图重画：读图→网表→重画 这条链路自己说了算（S132）
 
 - 动机：原理图此前是 tscircuit 产物的副产物（`tsci build` → `dist/kicad/*.kicad_sch`），布局、隐藏字段、位号位置都改不动；要「图由我们排」只能自己写 `.kicad_sch`。新链路是 `readSchematic`（读图）→ `snapshotOf`（网表快照）→ `emitSchematic`（用 vendor 的华秋 builder 重画）→ `checkSchematicFile`（8 条文本判据）。
