@@ -584,11 +584,15 @@ export function registerPcbTools(ctx: DshContext): void {
 
       const notes: string[] = [];
       // 布线器从 DSN 读间距与线宽，DSN 又取自网络类；先抬到工艺下限，避免「合规于 0.09、违规于 0.2」（S149）。
-      const rules = ensureDesignRules(workspace.kicadDir);
+      // 规则必须落在**板子所在目录**：KiCadRoutingTools 只认「输入板同名的 .kicad_pro」（#441），
+      // 拿 workspace/kicad 的工程去对齐，布线器看不到，会退回 stock netclass（0.1 mm 线、0.15 mm 孔）。
+      const boardDir = dirname(board);
+      let rules = ensureDesignRules(boardDir);
+      if (!rules.ok && boardDir !== workspace.kicadDir) rules = ensureDesignRules(workspace.kicadDir);
       if (!rules.ok) notes.push("设计规则未对齐：" + rules.error);
       else
         notes.push(
-          "设计规则按 " + String(countCopperLayers(workspace.kicadDir)) + " 层嘉立创常规档：间距 "
+          "设计规则按 " + String(countCopperLayers(boardDir)) + " 层嘉立创常规档：间距 "
             + String(rules.floor.clearanceMm) + " mm、线宽 " + String(rules.floor.trackWidthMm) + " mm"
             + (rules.changed.length === 0 ? "（已是该档）" : "（抬升：" + rules.changed.join("、") + "）"),
         );
@@ -603,6 +607,14 @@ export function registerPcbTools(ctx: DshContext): void {
         if (nets.nets > 0 && nets.text !== normalized.text) notes.push("补网络表：" + String(nets.nets) + " 个网络（板子里只有焊盘内联网络，没有顶层声明）");
       }
       const outFile = board.replace(/\.kicad_pcb$/u, ".auto.kicad_pcb");
+      // 引擎按「输入/输出板同名的 .kicad_pro」取 DRC 下限；板子改过名（.norm / .auto）就退回 stock 规则（#441）。
+      // 工程文件按同名补齐，布线才按 0.2 mm 档走，不然过孔用 0.15 mm 钻、0.25 mm 盘，DRC 全红。
+      if (rules.ok && rules.file !== "") {
+        for (const target of [input, outFile]) {
+          const pro = target.replace(/\.kicad_pcb$/u, ".kicad_pro");
+          if (!existsSync(pro)) copyFileSync(rules.file, pro);
+        }
+      }
       // 布线器会把设置写回 .kicad_pro，布线后再抬一次，后续 DRC 才按工艺下限判。
       const restoreRules = (): void => {
         const again = ensureDesignRules(workspace.kicadDir, rules.floor);
@@ -1965,7 +1977,7 @@ export function registerPcbTools(ctx: DshContext): void {
         required: ["ok", "error", "dir", "layers", "notes"],
         additionalProperties: false,
       },
-      render: (rawArgs) => {
+      render: (_args, rawArgs) => {
         const result = rawArgs as {
           ok: boolean;
           error: string;
@@ -2659,6 +2671,13 @@ export function registerPcbTools(ctx: DshContext): void {
         split: report.split,
         nameMismatches: report.nameMismatches,
         missingPads: report.missingPads,
+        hand: {
+          file: report.hand.file,
+          exists: report.hand.exists,
+          partsOnlyInHand: [...report.hand.partsOnlyInHand],
+          partsOnlyInBuild: [...report.hand.partsOnlyInBuild],
+          pinsChanged: [...report.hand.pinsChanged],
+        },
         findings: report.findings.map((finding) => ({ id: finding.id, severity: finding.severity, message: finding.message, fix: finding.fix })),
         notes: [...report.notes],
       };
@@ -3088,7 +3107,8 @@ export function registerPcbTools(ctx: DshContext): void {
     },
     output: {
       schema: orthoOutput,
-      render: (result: Record<string, unknown>) => {
+      render: (_args, value: unknown) => {
+        const result = value as Record<string, unknown>;
         const share = typeof result.diagonalShare === "number" ? (result.diagonalShare * 100).toFixed(1) : "0.0";
         const lines = [
           "走线风格：" + String(result.boardFile),
@@ -3179,7 +3199,8 @@ export function registerPcbTools(ctx: DshContext): void {
     },
     output: {
       schema: widenOutput,
-      render: (result: Record<string, unknown>) => {
+      render: (_args, value: unknown) => {
+        const result = value as Record<string, unknown>;
         const lines: string[] = [];
         lines.push("细走线加宽：" + String(result.boardFile));
         lines.push(
@@ -3297,7 +3318,8 @@ export function registerPcbTools(ctx: DshContext): void {
     },
     output: {
       schema: escapeOutput,
-      render: (result: Record<string, unknown>) => {
+      render: (_args, value: unknown) => {
+        const result = value as Record<string, unknown>;
         const lines: string[] = [];
         lines.push("焊盘逃逸短段：" + String(result.boardFile));
         lines.push(
@@ -3432,7 +3454,8 @@ export function registerPcbTools(ctx: DshContext): void {
     },
     output: {
       schema: candidatesOutput,
-      render: (result: Record<string, unknown>) => {
+      render: (_args, value: unknown) => {
+        const result = value as Record<string, unknown>;
         const rows = result.rows as Array<{ label: string; verdict: string; score: number; addedSegments: number; removedSegments: number; gaps: number; acuteAngles: number }>;
         const lines: string[] = [];
         lines.push("候选比较（基线 " + String(result.baselineFile) + "）");
@@ -3555,7 +3578,8 @@ export function registerPcbTools(ctx: DshContext): void {
     },
     output: {
       schema: silkOutput,
-      render: (result: Record<string, unknown>) => {
+      render: (_args, value: unknown) => {
+        const result = value as Record<string, unknown>;
         const lines: string[] = [];
         const hits = result.hits as { segments: number; texts: number; pads: number; overPad: number; textOnPad: number; centered: number };
         const findings = result.findings as Array<{ severity: string; message: string; fix: string }>;
@@ -3682,7 +3706,8 @@ export function registerPcbTools(ctx: DshContext): void {
     },
     output: {
       schema: busOutput,
-      render: (result: Record<string, unknown>) => {
+      render: (_args, value: unknown) => {
+        const result = value as Record<string, unknown>;
       const lines: string[] = [];
       const groups = result.groups as Array<{ net: string; layer: string; angleDeg: number; lines: number; spacingMm: number[]; unevenMm: number }>;
       const trunks = result.trunks as Array<{ net: string; layer: string; dominantMm: number; narrow: number; total: number }>;

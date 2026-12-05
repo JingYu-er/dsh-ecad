@@ -66,6 +66,8 @@ const findingSchema: JsonSchema = {
     severity: { type: "string" },
     message: { type: "string" },
     items: { type: "array", items: { type: "string" } },
+    // 落点（S278）：每条违规带坐标/位号/网络，能在板图上定位。
+    points: { type: "array", items: { type: "object", additionalProperties: true } },
   },
   required: ["rule", "severity", "message", "items"],
 };
@@ -77,6 +79,8 @@ const checkSummarySchema: JsonSchema = {
     errors: { type: "number" },
     warnings: { type: "number" },
     findings: { type: "array", items: findingSchema },
+    // 未连接明细（S278）：只有 DRC 有。
+    unconnected: { type: "array", items: { type: "object", additionalProperties: true } },
   },
   required: ["errors", "warnings", "findings"],
 };
@@ -870,7 +874,8 @@ export function registerEcadTools(ctx: DshContext): void {
         ],
         additionalProperties: false,
       },
-      render: (rawArgs: Record<string, unknown>) => {
+      render: (_args, value: unknown) => {
+        const rawArgs = value as Record<string, unknown>;
         const args = rawArgs as {
           ok: boolean;
           error: string;

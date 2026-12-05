@@ -1,4 +1,4 @@
-# 原理图 / PCB 改进计划状态（截至 S277）
+# 原理图 / PCB 改进计划状态（截至 S278）
 
 这份文档回答一件事：`01-六阶段` 与 `T0–T7` 里，哪些已经落地并有验收证据，哪些还没做、缺的是什么。结论只引用仓库里能复跑的命令与数字，不写「应该可以」。
 
@@ -22,6 +22,7 @@
 | BOM 脱离 circuit.json | `bom.ts` 的 `buildBomFromParts`；`ecad_bom` 在 `readBom` 失败时改读原理图 | `node test/bom-units.test.mjs` 4 条；缺立创编号的行如实计数并在备注里写来源 |
 
 | 工具统一 `ecad_` 前缀（S276） | 43 个 `stm32_*` 改名，`stm32_ecad_*` 折成 `ecad_*`；codemod 改 38 文件 400 处，`lib/` 由 `npm run build` 重生成 | `node test/run-units.mjs` 356 条；`src` 无 `_TOOL = "stm32_`；README 与注册集合仍双向一致 |
+| 工具契约与规则落位（S278） | `tools/ecad.ts` 补 `points`/`unconnected`；`tools/pcb.ts` 补 netgate 的 `hand`、8 处 `output.render` 改两参数、autoroute 规则目录改成板子所在目录并补兄弟 `.kicad_pro` | `node test/run-units.mjs` 356 条全绿；snake-console 实测 krt `openNets=0`，DRC 494→57（0 unconnected） |
 | 事件流认新前缀（S277） | `tool-events.ts` 的 `TOOL_EVENT_PREFIXES`（`ecad_` 与 `stm32_`） | `node test/event-bus-units.test.mjs` 16 条 |
 | IPC `no handler` 文案按实测改写（S277） | `ipc-script.ts` 的 `no_board()`：板子开着也报同一句 → 写清「这一版不提供」，不写推断 | `node test/ipc-script-units.test.mjs` 3 条（多一条断言） |
 

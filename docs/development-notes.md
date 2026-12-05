@@ -1,4 +1,14 @@
-### 二百六十九、工具名统一走 `ecad_` 前缀（S276）
+### 二百七十一、拿一个真工程过一遍：8 个工具坏在「契约」，布线坏在「规则没落到板子旁」（S278）
+
+判断：按用户要求用 `ecad_*` 从零建了一块 STM32F103C8T6 贪吃蛇掌机（28 元件 / 25 网络 / 70×115 mm / 2 层，工程在 `snake-console/`）。走全链路才暴露：`ecad_check`、`ecad_netgate`、`ecad_pcb_silk` 三个工具直接抛错；`ecad_power` 能跑但一条电源网络都认不出；krt 布完线 DRC 334 条。
+
+改法：① `src/tools/ecad.ts` 的 `findingSchema` 补 `points`、`checkSummarySchema` 补 `unconnected`（引擎 `checks.ts` 一直会输出它们，schema 只是没跟上）；② `src/tools/pcb.ts` 的 netgate 成功返回补 `hand`（`netgateOutput.required` 早就要这个字段）；③ 8 处 `output.render` 从单参数 `(result)` 改成 `(args, value)` 并按 `types.ts:45` 的签名取 `value`——单参数写法拿到的是 **args**，所以 `ecad_pcb_silk` 才会报 `reading 'segments' of undefined`；④ `pcb.ts` 的 autoroute 把设计规则目录从 `workspace.kicadDir` 改成「板子所在目录」，并给输入板与输出板各补一份同名 `.kicad_pro`（krt 只认这个兄弟文件，否则回落到 stock netclass）。
+
+教训：① **schema、实现、引擎三处各写一遍字段清单，一定会走散**——两个坏工具都是「引擎有、schema 没写」，报错信息却是 `additionalProperties: false` / `missing required property`，看着像引擎的错。②**`render` 签名写成单参数不会报类型错**，因为 `args` 和 `value` 都是对象；只有运行时读到不存在的键才炸，而炸的是 UI 层。③krt 的 `#441` 警告不是噪声：它明说「没有兄弟 `.kicad_pro`，DRC 地板未定义，回落 stock netclass」，这条警告本身就是根因说明书。
+
+证据：`snake-console` 上 krt 布线 `openNets=0`，同一块板 DRC 从 **494（13 unconnected）** 降到 **57（0 unconnected / 0 clearance / 0 via）**，只剩 footprint 与丝印类；`node test/run-units.mjs` 356 通过 0 失败；`npm run build` exit 0。局限：已加载的插件宿主仍缓存旧 `lib/`，重启 DSH 后才能在面板里看到修好的三个工具与带规则布线的结果。
+
+### 二百六十九、工具名统一走 `ecad_` 前缀（S276） `ecad_` 前缀（S276）
 
 判断：55 个工具里 43 个还叫 `stm32_*`，而固件侧的 `stm32_build` / `stm32_flash` 是另一个插件的工具。同一个会话里两套名字混在一起，人和模型都得靠记忆分辨「这个名字归哪个插件」。仓库早就是 dsh-ecad（原理图 / PCB / 器件 / 制造），名字该跟上。
 
