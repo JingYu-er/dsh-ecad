@@ -19,6 +19,7 @@ import { test } from "node:test";
 import { FIXTURES } from "./fixtures.mjs";
 import { atomOf, childrenOf, headOf, parseSexpr } from "../lib/engine/schematic/sexpr.js";
 import { extractEmbeddedSymbols, resolveSymbolLibrary } from "../lib/engine/schematic/symbol-library.js";
+import { hostKicadSkip } from "./fixtures/kicad-host.mjs";
 
 const PROJECT = path.join(FIXTURES, "kicad-10-d-nfc");
 const ROOT_SCH = path.join(PROJECT, "D_NFC.kicad_sch");
@@ -42,7 +43,7 @@ function readLibrary(file) {
   return childrenOf(root, "symbol");
 }
 
-test("Device:R 先在参考子集命中，且不产生任何缓存文件", () => {
+test("Device:R 先在参考子集命中，且不产生任何缓存文件", hostKicadSkip("本机没有 KiCad 符号库（CI 跳过）"), () => {
   withCache((cacheDir) => {
     const hit = resolveSymbolLibrary("Device:R", { sourceSchematic: SHEET_SCH, cacheDir });
     assert.ok(hit !== null, "Device:R 应当命中");
@@ -53,7 +54,7 @@ test("Device:R 先在参考子集命中，且不产生任何缓存文件", () =>
   });
 });
 
-test("Device:LED 子集没有，回落到官方 Device.kicad_sym", () => {
+test("Device:LED 子集没有，回落到官方 Device.kicad_sym", hostKicadSkip("本机没有 KiCad 符号库（CI 跳过）"), () => {
   withCache((cacheDir) => {
     const hit = resolveSymbolLibrary("Device:LED", { sourceSchematic: SHEET_SCH, cacheDir });
     assert.ok(hit !== null, "Device:LED 应当命中");
@@ -83,7 +84,7 @@ test("1_Amplifier:ADA4505-1 从源图抽出：记录名是裸名，单元子记�
   });
 });
 
-test("同一个 libId 重复调用复用同一个文件", () => {
+test("同一个 libId 重复调用复用同一个文件", hostKicadSkip("本机没有 KiCad 符号库（CI 跳过）"), () => {
   withCache((cacheDir) => {
     const first = resolveSymbolLibrary("1_other:D_NFC_step", { sourceSchematic: SHEET_SCH, cacheDir });
     assert.ok(first !== null, "D_NFC_step 应当能抽出来");

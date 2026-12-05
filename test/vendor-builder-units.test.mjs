@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, test } from "node:test";
+import { hostKicadSkip } from "./fixtures/kicad-host.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const VENDOR = join(HERE, "..", "vendor", "huaqiu-schematic-builder");
@@ -57,7 +58,7 @@ describe("vendor：华秋 builder 锁定副本", () => {
     assert.deepEqual(builder.gridPoint([1, 2]), [1.27, 2.54]);
   });
 
-  test("没有设计说明文档就拒绝生成", async () => {
+  test("没有设计说明文档就拒绝生成", hostKicadSkip("本机没有 KiCad 符号库（CI 跳过）", [TEMPLATES, DEVICE_LIB]), async () => {
     const { Schematic } = await import(ENTRY);
     assert.throws(
       () => new Schematic({ projectName: "vendor-smoke", templateDir: TEMPLATES, paper: "A4", title: "无计划" }),
@@ -66,7 +67,7 @@ describe("vendor：华秋 builder 锁定副本", () => {
     );
   });
 
-  test("给了设计说明文档能生成合法的 kicad_sch", async () => {
+  test("给了设计说明文档能生成合法的 kicad_sch", hostKicadSkip("本机没有 KiCad 符号库（CI 跳过）", [TEMPLATES, DEVICE_LIB]), async () => {
     const { Schematic, snapGrid } = await import(ENTRY);
     const work = mkdtempSync(join(tmpdir(), "dsh-ecad-vendor-"));
     try {

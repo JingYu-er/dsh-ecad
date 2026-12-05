@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { registerSchRedrawTool } from "../lib/tools/sch-redraw.js";
+import { hostKicadSkip } from "./fixtures/kicad-host.mjs";
 
 const FIXTURE = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "kicad-10-d-nfc");
 
@@ -17,7 +18,7 @@ function makeContext() {
   return tools;
 }
 
-test("ecad_sch_redraw：夹具重画到临时目录，8 条判据与引脚分区都过", async () => {
+test("ecad_sch_redraw：夹具重画到临时目录，8 条判据与引脚分区都过", hostKicadSkip("本机没有 KiCad 符号库（CI 跳过）"), async () => {
   const tools = makeContext();
   const tool = tools.get("ecad_sch_redraw");
   assert.ok(tool !== undefined);
@@ -41,7 +42,7 @@ test("ecad_sch_redraw：夹具重画到临时目录，8 条判据与引脚分区
   }
 });
 
-test("ecad_sch_redraw：输出目录已存在且没给 overwrite 时拒绝，不写盘", async () => {
+test("ecad_sch_redraw：输出目录已存在且没给 overwrite 时拒绝，不写盘", hostKicadSkip("本机没有 KiCad 符号库（CI 跳过）"), async () => {
   const tools = makeContext();
   const tool = tools.get("ecad_sch_redraw");
   const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-redraw-"));
