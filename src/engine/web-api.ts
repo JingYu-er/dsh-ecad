@@ -68,7 +68,7 @@ import { connectPcbIpc } from "./ecad/pcb/ipc.js";
 import { renderPcbSvg } from "./ecad/pcb/pcb-svg.js";
 import { boardBox3, componentBoxes } from "./ecad/pcb/pcb-3d.js";
 import { fillZones } from "./ecad/pcb/zone-fill.js";
-import { applyQuotes, readBom } from "./ecad/bom.js";
+import { applyQuotes, buildBomFromParts, readBom } from "./ecad/bom.js";
 import { analyzeStackup, DEFAULT_TARGETS } from "./ecad/pcb/stackup.js";
 import { analyzeEmc } from "./ecad/pcb/emc.js";
 import { readEmcDeep } from "./ecad/pcb/emc-deep.js";
@@ -100,6 +100,7 @@ import { readImpedancePlan } from "./ecad/pcb/impedance.js";
 import { checkNetGate, netGateSummary } from "./ecad/netgate.js";
 import { readMech, writeMechDxf } from "./ecad/pcb/mech.js";
 import { readCircuitNetlist } from "./ecad/pcb/netlist.js";
+import { parseKicadNetlist } from "./ecad/pcb/board-plan.js";
 import { ensurePrices, priceCachePath, readPriceCache } from "./datasheet/price.js";
 import { searchParts, searchCachePath } from "./datasheet/search.js";
 import { runEcadDesign } from "./ecad/design.js";
@@ -253,6 +254,135 @@ function findIocFile(projectDir: string): string | null {
   const names = readdirSync(projectDir).filter((name) => name.toLowerCase().endsWith(".ioc"));
   if (names.length !== 1) return null;
   return join(projectDir, names[0] as string);
+}
+
+/* ---------------------- 面板事实源（S271） ---------------------- */
+
+/**
+ * 面板只认「位号 / 值 / 封装 / 立创编号」四件套。
+ *
+ * 建板的默认来源已经从 tscircuit 切到「原理图导网表」，但面板不该为两条来路各写一套响应：
+ * 这里先把 circuit.json 与原理图（+ 同目录网表）折成同一个 PanelPart[]，再交给 bom.ts 的
+ * buildBomFromParts 分组计价——分组口径仍然只有一处，面板只多一个 source 字段说明读的是谁。
+ */
+export type PanelSource = "circuit.json" | "schematic" | "none";
+
+/** 中间结构：一颗元件的建板事实（不分组、不带价格）。 */
+export interface PanelPart {
+  readonly ref: string;
+  readonly value: string;
+  readonly footprint: string;
+  /** 主选立创编号；图纸里没有就是空串。 */
+  readonly lcsc: string;
+  readonly alternatives: readonly string[];
+}
+
+export interface PanelFacts {
+  readonly ok: boolean;
+  readonly error: string;
+  readonly source: PanelSource;
+  /** 实际读了哪个文件（原理图来源时是 .kicad_sch）。 */
+  readonly sourceFile: string;
+  readonly parts: PanelPart[];
+  readonly notes: string[];
+}
+
+const EMPTY_PANEL_FACTS: PanelFacts = { ok: false, error: "", source: "none", sourceFile: "", parts: [], notes: [] };
+
+/** circuit.json → 四件套：按 bom.ts 已分好的行摊回单个元件，口径不复制第二份。 */
+export function panelFactsFromCircuit(circuitFile: string): PanelFacts {
+  if (circuitFile === "" || !existsSync(circuitFile)) {
+    return { ...EMPTY_PANEL_FACTS, source: "circuit.json", sourceFile: circuitFile, error: "没有 circuit.json" };
+  }
+  const report = readBom(circuitFile);
+  if (!report.ok) return { ...EMPTY_PANEL_FACTS, source: "circuit.json", sourceFile: circuitFile, error: report.error };
+  const parts: PanelPart[] = [];
+  for (const line of report.lines) {
+    for (const ref of line.refs) {
+      parts.push({ ref, value: line.value, footprint: line.footprint, lcsc: line.lcsc, alternatives: line.alternatives });
+    }
+  }
+  if (parts.length === 0) {
+    return { ...EMPTY_PANEL_FACTS, source: "circuit.json", sourceFile: circuitFile, error: "circuit.json 里没有元件" };
+  }
+  return { ok: true, error: "", source: "circuit.json", sourceFile: circuitFile, parts, notes: [] };
+}
+
+/**
+ * 原理图（+ 同目录网表）→ 四件套。
+ *
+ * 图纸给位号、值、封装；立创编号不在图纸里，价格列就留空，不按型号猜一个。
+ * tscircuit 导出的图纸常常没有 Value，也没写 Footprint——网表建板留下的 .net 正好补这两项。
+ */
+export function panelFactsFromSchematic(schematicFile: string, netlistText = ""): PanelFacts {
+  const base: PanelFacts = { ...EMPTY_PANEL_FACTS, source: "schematic", sourceFile: schematicFile };
+  if (schematicFile === "" || !existsSync(schematicFile)) return { ...base, error: "没有原理图" };
+  let read: ReturnType<typeof readSchematic>;
+  try {
+    read = readSchematic(schematicFile);
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return { ...base, error: "原理图解析失败：" + reason };
+  }
+  const fromNetlist = new Map<string, { value: string; footprint: string }>();
+  if (netlistText.trim() !== "") {
+    for (const part of parseKicadNetlist(netlistText).parts) {
+      fromNetlist.set(part.ref, { value: part.value, footprint: part.footprint });
+    }
+  }
+  const parts: PanelPart[] = [];
+  let filled = 0;
+  for (const component of read.report.components) {
+    if (component.dnp) continue;
+    const netlist = fromNetlist.get(component.ref);
+    const value = component.value !== "" ? component.value : netlist?.value ?? "";
+    const footprint = component.footprint !== "" ? component.footprint : netlist?.footprint ?? "";
+    if (component.value === "" && value !== "") filled += 1;
+    if (component.footprint === "" && footprint !== "") filled += 1;
+    parts.push({ ref: component.ref, value, footprint, lcsc: "", alternatives: [] });
+  }
+  if (parts.length === 0) return { ...base, error: "原理图里没有元件（" + schematicFile + "）" };
+  const notes = ["BOM 来自原理图 " + basename(schematicFile) + "：立创编号不在图纸里，价格列留空"];
+  if (filled > 0) notes.push("值 / 封装有 " + String(filled) + " 项由同目录网表补齐");
+  return { ...base, ok: true, error: "", parts, notes };
+}
+
+/** 两种来源 → 同一份四件套：有 circuit.json 走旧路，没有就读原理图。 */
+export function resolvePanelFacts(input: {
+  readonly circuitFile?: string;
+  readonly schematicFile?: string;
+  readonly netlistText?: string;
+}): PanelFacts {
+  const circuitFile = (input.circuitFile ?? "").trim();
+  if (circuitFile !== "" && existsSync(circuitFile)) return panelFactsFromCircuit(circuitFile);
+  const schematicFile = (input.schematicFile ?? "").trim();
+  if (schematicFile !== "") return panelFactsFromSchematic(schematicFile, input.netlistText ?? "");
+  return {
+    ...EMPTY_PANEL_FACTS,
+    error: "没有 circuit.json，也没找到原理图：先跑一次 stm32_ecad_build，或把 .kicad_sch 放进 hardware/schematic",
+  };
+}
+
+/** 面板取图纸的顺序：hardware/schematic → hardware → 上次构建目录（与网表建板同一取法）。 */
+function findPanelSchematic(dirs: readonly string[]): string {
+  for (const dir of dirs) {
+    if (dir === "") continue;
+    const found = findRootSchematic(dir);
+    if (found !== null && found !== "") return found;
+  }
+  return "";
+}
+
+/** 图纸同目录里的网表：只用来补图纸缺的值与封装，不替代图纸。 */
+function readPanelNetlist(schematicFile: string): string {
+  try {
+    const dir = dirname(schematicFile);
+    const name = readdirSync(dir).filter((item) => item.toLowerCase().endsWith(".net")).sort()[0];
+    if (name === undefined) return "";
+    return readFileSync(join(dir, name), "utf8");
+  } catch {
+    return "";
+  }
 }
 
 /* ---------------------------- 分发 ---------------------------- */
@@ -885,11 +1015,61 @@ export async function handleWebApi(input: {
     const layout = resolveProjectLayout(projectDir);
     const workspace = planEcadWorkspace(projectDir, layout.hardwareDir);
     const latest = findLatestKicadBuild(workspace);
+    // 两条来路：有 circuit.json 走旧路；没有就读原理图（+ 同目录网表），折成同样的 BOM 形状并标明来源。
+    const circuitJsonFile = latest.ok && latest.kicadDir !== "" ? join(dirname(latest.kicadDir), "circuit.json") : "";
+    const panelSchematic = findPanelSchematic([
+      join(workspace.root, "schematic"),
+      workspace.root,
+      latest.ok ? latest.kicadDir : "",
+      latest.ok ? dirname(latest.kicadDir) : "",
+    ]);
+    const panelFacts = resolvePanelFacts({
+      ...(circuitJsonFile === "" ? {} : { circuitFile: circuitJsonFile }),
+      ...(panelSchematic === "" ? {} : { schematicFile: panelSchematic }),
+      ...(panelSchematic === "" ? {} : { netlistText: readPanelNetlist(panelSchematic) }),
+    });
+    if (panelFacts.source === "schematic") {
+      const schBom = {
+        ok: panelFacts.ok,
+        error: panelFacts.error,
+        source: "schematic" as const,
+        sourceFile: panelFacts.sourceFile,
+        circuitFile: "",
+        lines: [] as Array<Record<string, unknown>>,
+        componentCount: 0,
+        priced: 0,
+        pricedComponents: 0,
+        partsUsd: 0,
+        missingLcsc: 0,
+        notes: panelFacts.notes,
+      };
+      if (!panelFacts.ok) return ok({ bom: schBom });
+      const schBase = buildBomFromParts(panelFacts.parts, panelFacts.sourceFile, panelFacts.notes.join("；"));
+      if (!schBase.ok) return ok({ bom: { ...schBom, error: schBase.error } });
+      return ok({
+        bom: {
+          ok: true,
+          error: "",
+          source: "schematic" as const,
+          sourceFile: panelFacts.sourceFile,
+          circuitFile: "",
+          lines: schBase.lines,
+          componentCount: schBase.componentCount,
+          priced: schBase.priced,
+          pricedComponents: schBase.pricedComponents,
+          partsUsd: schBase.partsUsd,
+          missingLcsc: schBase.missingLcsc,
+          notes: schBase.notes,
+        },
+      });
+    }
     const emptyBom = {
       ok: false,
       error: latest.ok
         ? "还没有 circuit.json：先构建一次电路，再回来看 BOM。"
         : latest.error,
+      source: panelFacts.source,
+      sourceFile: panelFacts.sourceFile,
       circuitFile: "",
       lines: [] as Array<Record<string, unknown>>,
       componentCount: 0,
@@ -919,6 +1099,8 @@ export async function handleWebApi(input: {
       bom: {
         ok: true,
         error: "",
+        source: "circuit.json" as const,
+        sourceFile: circuitJsonFile,
         circuitFile,
         lines: report.lines,
         componentCount: report.componentCount,

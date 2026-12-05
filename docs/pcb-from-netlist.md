@@ -112,6 +112,8 @@ DSH_ECAD_PCB_SOURCE=auto
 3. `buildBoardFromSchematic`：kicad-cli 导 `.net` → `planBoard` → 写 `.plan.json` → `pcbnew-build.py --repack`；`hardware` 下已有的旧板自动作为 `--embedded` 兜底（库缺封装时按位号克隆）。
 4. KRT 布线与 `pcbnew-fill.py` 填铜；布线后那一步是新的，理由见上一节。
 
+网表路建的板，一致性门禁（`stm32_netgate`）**不读 `circuit.json`**：板子旁边有 `.kicad_sch` 就直接解析图纸网表与 `.kicad_pcb` 的焊盘网络对账（`report.dataSource = "schematic"`），没有生成图纸时回退 `hardware/schematic` 的手绘层（`"hand"`），来源写在 `notes[0]` 与 `netGateSummary` 里；`circuit.json` 的网表只能走 `ecad_sch_check`。BOM 摘要与 `bom.csv` 同理：`circuit.json` 缺失时从原理图器件折（共用 `buildBomFromParts`），并在文本里注明来源。
+
 参数拼装与结果解析由 `node test/netlist-board-units.test.mjs` 4 条覆盖（假 subprocess 记录 argv、按剧本写产物）。本会话里 node 的 `spawnSync` 恒 `EPERM`，所以真链路的证据仍是手工命令（见文末）。
 ## 板级分区对账（S256）
 
@@ -254,5 +256,26 @@ t5/t6 自定义线圈封装内部盘重叠是封装几何问题，不是这次�
 
 切默认前担心的布局损失由 S260 解决：旧板在时逐位号沿用摆放与板框。剩下的判据是插件运行时里
 跑一次真实 `ecad_design`——本会话的 node 子进程在进程层被拦（`EPERM`），只有手工链证据。
+
+## 摆放也改读网表（S266）
+
+`stm32_pcb_place` 原来只认 `circuit.json`，所以「有原理图就走网表建板」的工程能建板、却摆不了件。现在它的输入走同一套事实源选择：
+
+| 工程里有 | 摆放来源 | 行为 |
+| --- | --- | --- |
+| `hardware/circuit/dist/circuit.json` | 旧路 | `readCircuitNetlist` + `planPlacement`，与改动前一致（含按板框原点平移） |
+| 没有 circuit.json，但有 `.kicad_sch` | 网表 | 根原理图 → `exportSchematicNetlist` → `parseKicadNetlist` / `planBoard` 落位 |
+| 两者都没有 | — | 报「没有可用的事实源：没有 circuit.json，也没有 .kicad_sch 原理图。先跑 stm32_ecad_build，或在 hardware/ 下放一份 KiCad 原理图」，不生成空板 |
+
+网表路的板框按器件面积估（网表只有封装名，没有器件高度），有实际板框时按实际原点平移；估出来比实际板框大、或有器件缺封装被跳过时，都写进 `notes`。去耦拉近要原理图里的电源脚：找不到 `.kicad_sch` 时跳过并写一条 note，不算失败。
+
+原理图查找顺序：`schematicFile` 参数 > `hardware/` 根 > `hardware/schematic/`（手绘层）> 工程根。
+
+实测（2026-12-05）：
+
+- `npx tsc -p tsconfig.json` 0 错
+- `node test/pcb-place-source-units.test.mjs` 8 条全过：`fixtures/kicad-10-d-nfc/pcb-netlist.net` 的 43 件全部落位、封装保持 `Lib:Name`；同一份网表与它的 circuit.json 版本折出同一组位号与封装（4 件小设计）；缺事实源时错误文案为常量 `NO_SOURCE_ERROR`
+- `test/board-plan-units.test.mjs` 6 条、`test/netlist-board-units.test.mjs` 8 条保持全绿
+
 
 

@@ -170,9 +170,15 @@ test("图纸框与端口都在 1.27mm 栅格上，且自上而下不重叠", () 
   })
 })
 
-test("根图纸过 gate：层次图纸数与说明数都够，且没有 global_label", () => {
+test("根图纸把每个端口接成 global_label：同名 sheet pin 不会自己互连", () => {
   const text = buildRootSheet({ projectName: "D_NFC", pages: THREE_PAGES })
-  assert.equal((text.match(/\(global_label/gu) ?? []).length, 0, "根图纸不该出现 global_label")
+  const labels = text.match(/\(global_label "([^"]+)"/gu) ?? []
+  const expected = THREE_PAGES.reduce((total, page) => total + page.ports.length, 0)
+  assert.equal(labels.length, expected, "每个端口都要有一条 global_label，否则跨页同名网络不会连起来")
+  const names = new Set(labels.map((line) => line.slice(line.indexOf('"') + 1, line.lastIndexOf('"'))))
+  for (const page of THREE_PAGES) {
+    for (const port of page.ports) assert.ok(names.has(port.name), "端口缺 global_label：" + port.name)
+  }
   const report = checkSchematicText(text, { blockCount: THREE_PAGES.length })
   const failed = report.checks.filter((check) => !check.passed)
   assert.deepEqual(

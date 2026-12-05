@@ -9,6 +9,7 @@
  * 判据只认板子上与图纸上都能读到的证据，读不到就说读不到。
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname } from "node:path";
 
 import { resolveProjectLayout } from "../project-layout.js";
 import { findLatestKicadBuild, planEcadWorkspace } from "./tsci.js";
@@ -19,6 +20,12 @@ import { parseSchText } from "../schematic/kicad-sch.js";
 import { drawSheetPath } from "../schematic/draw.js";
 
 export type NetGateState = "ok" | "stale" | "mismatch" | "unknown";
+
+/**
+ * 对账用的网表从哪来。一致性门禁只认原理图里的连接（直接解析 `.kicad_sch`），
+ * 不读 tscircuit 的 `circuit.json`；`hand` 表示没有随板子落盘的图纸，退到 `hardware/schematic` 的手绘层。
+ */
+export type NetGateSource = "schematic" | "hand" | "none";
 
 /** 手绘层与生成图纸的差异（S176）：只比元件与每个引脚所在的网络，不比坐标。 */
 export interface HandDiff {
@@ -43,6 +50,8 @@ export interface NetGateReport {
   readonly projectDir: string;
   readonly schematicFile: string;
   readonly pcbFile: string;
+  /** 与板子对账的网表来源；结论（`netGateSummary`）里也写一遍，省得读者去猜。 */
+  readonly dataSource: NetGateSource;
   readonly state: NetGateState;
   readonly staleSeconds: number;
   readonly schematicComponents: number;
@@ -63,6 +72,7 @@ const EMPTY: NetGateReport = {
   projectDir: "",
   schematicFile: "",
   pcbFile: "",
+  dataSource: "none",
   state: "unknown",
   staleSeconds: 0,
   schematicComponents: 0,
@@ -170,14 +180,20 @@ export function checkNetGate(projectDir: string, options: NetGateOptions = {}): 
     return { ...EMPTY, projectDir, error: latest.ok ? "还没有 .kicad_pcb：先构建一次，或在 KiCad 里存一次板子。" : latest.error };
   }
   if (latest.schematicFile === "") {
+    // 手工拷板 / 网表建板时，图纸可能只留在手绘层（hardware/schematic）：能用就用它当基准。
+    const handFile = drawSheetPath(projectDir);
+    if (existsSync(handFile)) return evaluateGate(projectDir, handFile, latest.pcbFile, "hand");
     return {
       ...EMPTY,
       projectDir,
       pcbFile: latest.pcbFile,
-      error: "板子旁边没有 .kicad_sch：没有图纸就无法对账（tscircuit 生成的板子请用 ecad_sch_check 看 circuit.json 的网表）。",
+      error:
+        "板子旁边没有 .kicad_sch：对账要用原理图里的网表当基准，没有图纸就没有可比的真值。把图纸放到 " +
+        dirname(latest.pcbFile) +
+        "（那一层任意一份 .kicad_sch 都行），或在 hardware/schematic 下留一份手绘层；circuit.json 的网表只能走 ecad_sch_check，不能与板子对账。",
     };
   }
-  return evaluateGate(projectDir, latest.schematicFile, latest.pcbFile);
+  return evaluateGate(projectDir, latest.schematicFile, latest.pcbFile, "schematic");
 }
 
 /** 每个引脚 `ref.number` → 它所在网络的引脚签名；未连网络的引脚不在表里。 */
@@ -231,7 +247,7 @@ function diffHand(buildSheet: string, handSheet: string): HandDiff {
   return { file: handSheet, exists: true, partsOnlyInHand, partsOnlyInBuild, pinsChanged };
 }
 
-function evaluateGate(projectDir: string, schematicFile: string, pcbFile: string): NetGateReport {
+function evaluateGate(projectDir: string, schematicFile: string, pcbFile: string, dataSource: NetGateSource = "schematic"): NetGateReport {
   let schematicMs = 0;
   let pcbMs = 0;
   try {
@@ -274,7 +290,11 @@ function evaluateGate(projectDir: string, schematicFile: string, pcbFile: string
   const findings = findingsOf(staleSeconds, check, schematicRefs, [...boardReport.refs], [...connectedRefs]);
 
   // 手绘层：只比元件与网络，不比坐标（坐标每次构建都会被重排）。
-  const hand = diffHand(schematicFile, drawSheetPath(projectDir));
+  // 对账基准本身就是手绘层时没有生成图纸可比，差异检查跳过，只留一条说明。
+  const hand: HandDiff =
+    dataSource === "hand"
+      ? { file: schematicFile, exists: true, partsOnlyInHand: [], partsOnlyInBuild: [], pinsChanged: [] }
+      : diffHand(schematicFile, drawSheetPath(projectDir));
   if (hand.partsOnlyInHand.length > 0) {
     findings.push({
       id: "hand.part-not-in-build",
@@ -298,6 +318,8 @@ function evaluateGate(projectDir: string, schematicFile: string, pcbFile: string
         ? "stale"
         : "ok";
   const notes: string[] = [];
+  notes.push("数据来源：" + sourceLabelOf(dataSource, schematicFile) + "；板子：" + basename(pcbFile) + " 的焊盘网络。");
+  if (dataSource === "hand") notes.push("对账基准是手绘层（没有生成图纸可比），手绘层差异检查跳过。");
   if (check.compared === 0) notes.push("没有可比较的网络：图纸与板子上都没有至少两个可对上的焊盘。");
   if (check.missingPads.length === 40) notes.push("缺焊盘只统计到 40 个（工具上限），实际可能更多。");
   if (boardReport.refs.length > connectedRefs.size) {
@@ -311,6 +333,7 @@ function evaluateGate(projectDir: string, schematicFile: string, pcbFile: string
     projectDir,
     schematicFile: schematicFile,
     pcbFile: pcbFile,
+    dataSource,
     state,
     staleSeconds,
     schematicComponents: schematicReport.components.length,
@@ -326,10 +349,19 @@ function evaluateGate(projectDir: string, schematicFile: string, pcbFile: string
   };
 }
 
+/** 来源的一行人话：结论、备注、面板共用同一句，免得三处口径不同。 */
+function sourceLabelOf(source: NetGateSource, schematicFile: string): string {
+  if (source === "none" || schematicFile === "") return "";
+  const kind = source === "hand" ? "手绘层网表" : "原理图网表";
+  return kind + " " + basename(schematicFile) + "（直接解析 .kicad_sch，不读 circuit.json）";
+}
+
 /** 一句话状态，面板与工具共用。 */
 export function netGateSummary(report: NetGateReport): string {
   if (!report.ok) return report.error;
-  if (report.state === "ok") return `一致：${report.compared} 条网络对上 ${report.matched} 条`;
-  if (report.state === "stale") return `板子比图纸旧 ${report.staleSeconds} 秒`;
-  return `不一致：拆开 ${report.split} 条、缺焊盘 ${report.missingPads} 个`;
+  const label = sourceLabelOf(report.dataSource, report.schematicFile);
+  const source = label === "" ? "" : "（来源：" + label + "）";
+  if (report.state === "ok") return `一致：${report.compared} 条网络对上 ${report.matched} 条` + source;
+  if (report.state === "stale") return `板子比图纸旧 ${report.staleSeconds} 秒` + source;
+  return `不一致：拆开 ${report.split} 条、缺焊盘 ${report.missingPads} 个` + source;
 }

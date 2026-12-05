@@ -1,3 +1,36 @@
+### 二百六十五、面板事实源：从 circuit.json 到「原理图 + 网表」（S267）
+
+判断：建板默认来源切到原理图导网表之后，面板唯一的内容入口 `/ecad/bom` 仍写死读 `circuit.json`，于是「没跑 tscircuit」与「面板空白」被绑在一起。问题不在概览页（`/ecad` 的 latest 在网表建板下正常），而在 BOM 这一条读数据的路。
+
+改法：不在 web-api 里为原理图另写一套响应，先折成同一个中间结构再喂现有渲染——`PanelPart{ref,value,footprint,lcsc,alternatives}` 与 `PanelFacts{ok,error,source,sourceFile,parts,notes}`，`panelFactsFromCircuit` 复用 `readBom` 把分组行摊回单件，`panelFactsFromSchematic` 用 `readSchematic` + 同目录 `.net`（`parseKicadNetlist`）补图纸缺的值与封装，最后统一走 `buildBomFromParts`。响应只多 `source`/`sourceFile`：`circuit.json` 走旧路，`schematic` 早返回同一形状，两样都没有时 `source: "none"` 而不是假装读了 circuit.json。前端只加一行小字，不做弹窗。
+
+教训：判「面板读了什么」不能只搜 web-api——它自己不解析 JSON，字段清单在 `bom.ts`；立创编号不在图纸里，价格列必须留空而不是按型号猜；`circuitFile` 不能拿来冒充原理图路径，多一个 `sourceFile` 才是诚实字段。
+
+证据：`npx tsc -p tsconfig.json` exit 0；`node test/web-api-source-units.test.mjs` 3/3（circuit.json / 仅原理图 / 都没有）；`node test/web-api-units.test.mjs` 39/39 不回归；`node --check client/client.js` 通过。
+
+
+### 二百六十四、对账的基准是原理图，不是 circuit.json（S267）
+
+判断：`stm32_netgate` 一直只比两头——原理图导出的网表与 `.kicad_pcb` 的焊盘网络；它对 `circuit.json` 其实零依赖。误导人的是缺图时的错误文案：老话让人「tscircuit 的板子去看 circuit.json」，可 `circuit.json` 只是 tscircuit 的中间产物，既不能当对账基准，也和默认的网表建板无关。真正缺的是「数据来源」没有被写出来：同一个 `state`，基准是生成图纸还是手绘层，读的人分不清。BOM 那条线同理——`brief.ts` 只认 `circuit.json`，网表建板的工程明明有 `.kicad_sch`，摘要里却永远没有元件数。
+
+改法：`netgate.ts` 加 `NetGateSource = "schematic" | "hand" | "none"` 与 `NetGateReport.dataSource`；`checkNetGate` 在板子旁没有图纸时先试 `drawSheetPath(projectDir)`，有手绘层就用手绘层当基准（`dataSource="hand"`，并注明手绘层差异检查跳过），没有才报错。`notes[0]` 与 `netGateSummary` 各分支统一写「来源：原理图网表 <文件>（直接解析 .kicad_sch，不读 circuit.json）」或「手绘层网表 …」。错误文案改成「把图纸放到 <pcb 所在目录>，或在 hardware/schematic 留一份手绘层；circuit.json 的网表只能走 ecad_sch_check」。BOM 侧给 `bom.ts` 加 `buildBomFromSchematicFile(schematicFile)` 与 `buildBomFromSchematic(roots)`：读图、滤 dnp、直接复用 `buildBomFromParts`，分组只有一份实现；`brief.ts` 在 `circuit.json` 缺失时按「板子旁 → 上一级 → hardware/schematic」找图折摘要，`BriefFacts.bom.source` 把来源带进 `factsBlock`（「；来源：原理图 X.kicad_sch」），并在 notes 里说明图纸没有立创编号、价格列留空。`fabrication.ts` 的 `bom.csv` 同样先 `circuit.json`、再原理图，说明行带上来源。
+
+教训：**换事实源时，先把「谁是对账基准」写成字段，再改文案。** 老错误文案是一句字符串，测试只断言「报错非空」，所以它指错方向两年都没人发现；把来源提成 `dataSource` 之后，同一句话在结论、备注、面板三处共用 `sourceLabelOf`，口径才不会再漂。第二个坑是 BOM 的分组逻辑：原理图路本来可以自己分组，但那样 `lines / priced / missingLcsc` 的算法会分叉，价格回填也会有一半对不上——折成 `BomPart[]` 复用一个 `buildBomFromParts`，是这次唯一正确的省事办法。
+
+证据：`npx tsc -p tsconfig.json` 0 错；新增 `test/netgate-schematic-units.test.mjs` 4 条全过（有图对账 `compared=25/matched=25/split=0` 且标 `dataSource=schematic`、无图错误文案含 `.kicad_sch`/`hardware/schematic`/「circuit.json 不能与板子对账」、只有手绘层时 `dataSource=hand`、`collectBriefFacts` 在无 `circuit.json` 时 `bom.source="原理图 D_NFC.kicad_sch"` 且 `renderBrief` 带「；来源：原理图 …」）；`test/bom-units.test.mjs` 与 `test/ecad-units.test.mjs` 相关用例未红（夹具 `kicad-10-d-nfc` 全量拷贝后与直接指定两份文件的结论一致）。
+
+### 二百六十三、摆放的事实源不是一个文件名，是一份中间结构（S267）
+
+判断：`stm32_pcb_place` 一直直接读 `circuit.json`——`readCircuitNetlist` 出元件与网络，`planPlacement` 按板框算坐标，再调 pcbnew 搬件。默认建板在 S261 切到「原理图导网表」之后，它成了流水线里唯一还要求 tscircuit 产物的环节：只有 `.kicad_sch` 的工程能建板，摆放却报「还没有 circuit.json」。
+
+改法：照 S265 给 BOM 的做法抽一层 `pcb/place-source.ts`，把两种输入折成同一个 `PlacePlan`（位号 / 坐标 / 角度 / 类别 / 封装 / 值 + 板框 + 未落位 + notes）。网表路直接复用 `board-plan` 的 `parseKicadNetlist` / `planBoard`，不为原理图另写摆放算法；旧路把 `readCircuitNetlist` + `planPlacement` 与「平移到板框原点」搬进来，pcb.ts 只取文本、决定来源、把结果交给写板脚本。于是换源是一个 `if`：有 `circuit.json` 走旧路，否则找根原理图 → `exportSchematicNetlist` → `planBoard`；两边都没有时返回一句人话，不静默生成空板。
+
+顺带把去耦拉近的前置判断收进适配层（`decapGate`）：它要原理图里的电源脚，网表模式常常只有板子没有图，这时跳过并写 note，而不是把「没有数据」报成失败。pcb.ts 里「先找板子」也提到了读事实源之前——没有 `.kicad_pcb` 时报的是板子缺失，不是 circuit.json 缺失。
+
+教训：**「没有事实源」是必须显式处理的状态**。旧代码把 `circuit.json === ""` 当错误、把空模型当成功，换源时很容易在两侧各留一个静默分支；把「输入为空」折进中间结构、由它统一报错，调用方才不用判断自己该说哪种话。测试设计也有一个坑：拿 43 件的夹具比「两条路位号集合一致」会假红——`planPlacement` 的螺旋半径上限约 13.2 mm（`1.2 + 1.1*sqrt(step)`，step < 120），43 件无论板多大都只放下 27 件；比一致性要用 4 件小设计，大夹具只测网表路径，否则测出来的是摆放器的容量，不是换源的正确性。
+
+证据：`npx tsc -p tsconfig.json` 0 错；`node test/pcb-place-source-units.test.mjs` 8 条（两条路位号+封装一致、circuit 优先、无源人话错误、板框平移、网表原点与估板框 note、decap 跳过、toPlacementPlan 字段、夹具 43 件全落位）；`test/board-plan-units.test.mjs` 6 条、`test/netlist-board-units.test.mjs` 8 条全过；全量 50 套件仅 `pages-units` 1 条红（根图纸 global_label 计数，属 S266 分页的另一条线，与摆放无关）。
+
 ### 二百六十二、层次连通性不在子页里：同名 sheet pin 不会自己连起来（S266）
 
 判断：`pages.ts` 早就有 `planPages` 与 `buildRootSheet`，但 `emit` 一直是「一份 Schematic 渲一张图」，分页只写在纸上。接的时候原以为把子页画出来、根图纸挂上 Sheetfile 就完事，结果第三方裁判（kicad-cli 导网表）判 **25 处拆网**——每张子页单看都通过 gate，合起来却不是一个电路。

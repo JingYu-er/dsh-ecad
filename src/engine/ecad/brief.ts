@@ -10,11 +10,11 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { readPinout } from "../pinout.js";
 import { readBoardFacts } from "./dfm.js";
-import { readBom } from "./bom.js";
+import { buildBomFromSchematic, readBom, type BomReport } from "./bom.js";
 import { findLatestKicadBuild, planEcadWorkspace } from "./tsci.js";
 import { resolveProjectLayout } from "../project-layout.js";
 
@@ -29,7 +29,8 @@ export interface BriefFacts {
   readonly nvicCount: number;
   readonly debugPins: readonly string[];
   readonly board: { widthMm: number; heightMm: number; layers: number; minTrackMm: number } | null;
-  readonly bom: { componentCount: number; lines: number; partsUsd: number; priced: number; missingLcsc: number } | null;
+  /** `source` 写清这版摘要的数据来源：`circuit.json` 还是原理图（图纸里没有立创编号）。 */
+  readonly bom: { componentCount: number; lines: number; partsUsd: number; priced: number; missingLcsc: number; source: string } | null;
   readonly notes: readonly string[];
 }
 
@@ -47,6 +48,18 @@ function emptyFacts(projectDir: string, error: string): BriefFacts {
     board: null,
     bom: null,
     notes: [],
+  };
+}
+
+/** 把 BOM 报告折成文档摘要，并记住来源（circuit.json 还是原理图）。 */
+function bomFacts(report: BomReport, source: string): NonNullable<BriefFacts["bom"]> {
+  return {
+    componentCount: report.componentCount,
+    lines: report.lines.length,
+    partsUsd: report.partsUsd,
+    priced: report.priced,
+    missingLcsc: report.missingLcsc,
+    source,
   };
 }
 
@@ -81,17 +94,24 @@ export function collectBriefFacts(projectDir: string, env: NodeJS.ProcessEnv = p
     notes.push("还没有构建产物：设计说明里不写板尺寸、层数与元件数");
   }
 
+  // BOM 优先读 circuit.json；没有它（没跑 tscircuit、走网表建板）就从图纸折——
+  // 分组仍只走 buildBomFromParts 一份实现，这里不复制口径（S265/S267）。
   let bom: BriefFacts["bom"] = null;
-  if (latest.ok && latest.kicadDir !== "") {
-    const report2 = readBom(join(dirname(latest.kicadDir), "circuit.json"));
-    if (report2.ok) {
-      bom = {
-        componentCount: report2.componentCount,
-        lines: report2.lines.length,
-        partsUsd: report2.partsUsd,
-        priced: report2.priced,
-        missingLcsc: report2.missingLcsc,
-      };
+  const circuitFile = latest.ok && latest.kicadDir !== "" ? join(dirname(latest.kicadDir), "circuit.json") : "";
+  if (circuitFile !== "") {
+    const fromCircuit = readBom(circuitFile);
+    if (fromCircuit.ok) bom = bomFacts(fromCircuit, "circuit.json");
+  }
+  if (bom === null) {
+    // 候选顺序：板子旁边 → 它的上一级（构建产物布局）→ 手绘层 hardware/schematic。
+    const roots = [
+      ...(latest.ok && latest.kicadDir !== "" ? [latest.kicadDir, dirname(latest.kicadDir)] : []),
+      join(workspace.root, "schematic"),
+    ];
+    const fromSchematic = buildBomFromSchematic(roots);
+    if (fromSchematic !== null) {
+      bom = bomFacts(fromSchematic, "原理图 " + basename(fromSchematic.circuitFile));
+      notes.push("BOM 来自原理图：图纸里没有立创编号，价格列留空（按位号补编号后跑一次 stm32_bom prices=true）");
     }
   }
 
@@ -128,7 +148,7 @@ function factsBlock(facts: BriefFacts): string[] {
   }
   if (facts.bom !== null) {
     const priceText = facts.bom.priced === 0 ? "元件成本尚未取价（跑一次 stm32_bom 加 prices=true）" : "元件成本 $" + facts.bom.partsUsd.toFixed(4) + "（" + String(facts.bom.priced) + "/" + String(facts.bom.lines) + " 行有价）";
-    lines.push("- 元件：" + String(facts.bom.componentCount) + " 个 / " + String(facts.bom.lines) + " 行，" + priceText + (facts.bom.missingLcsc > 0 ? "，另有 " + String(facts.bom.missingLcsc) + " 行没有立创编号" : ""));
+    lines.push("- 元件：" + String(facts.bom.componentCount) + " 个 / " + String(facts.bom.lines) + " 行，" + priceText + (facts.bom.missingLcsc > 0 ? "，另有 " + String(facts.bom.missingLcsc) + " 行没有立创编号" : "") + "；来源：" + facts.bom.source);
   }
   return lines;
 }

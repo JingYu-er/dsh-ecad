@@ -16,7 +16,8 @@ import { readBoardBox } from "./dfm.js";
 import { fillZones } from "./pcb/zone-fill.js";
 import { normalizePosCsv } from "./pcb/pos.js";
 import { createZip, type ZipEntry } from "./zip.js";
-import { readBom, renderBomCsv } from "./bom.js";
+import { buildBomFromSchematic, readBom, renderBomCsv } from "./bom.js";
+import type { BomReport } from "./bom.js";
 
 export interface FabricationFile {
   readonly name: string;
@@ -270,6 +271,8 @@ export function writeFabricationBundle(input: BundleInput): { ok: boolean; error
   // BOM 可能没有 circuit.json（手工板）：有就带上，没有就明说。
   const circuitCandidates = [join(input.outDir, "..", "circuit.json"), join(input.outDir, "circuit.json")];
   const circuit = circuitCandidates.find((item) => existsSync(item)) ?? "";
+  // 没有 circuit.json（网表建板 / 只改过图纸）时，从原理图折一份：位号、值、封装图纸里本来就有。
+  const schematicBom = (): BomReport | null => buildBomFromSchematic([dirname(input.outDir), join(dirname(input.outDir), "kicad"), join(dirname(input.outDir), "schematic")]);
   if (circuit !== "") {
     try {
       const report = readBom(circuit);
@@ -277,13 +280,25 @@ export function writeFabricationBundle(input: BundleInput): { ok: boolean; error
         entries.push({ name: "bom.csv", data: Buffer.from(renderBomCsv(report), "utf8") });
         lines.push("bom.csv  " + String(report.lines.length) + " 行 / " + String(report.componentCount) + " 个元件");
       } else {
-        lines.push("bom.csv  没生成：" + (report.ok ? "清单为空" : report.error));
+        const fallback = schematicBom();
+        if (fallback !== null && fallback.lines.length > 0) {
+          entries.push({ name: "bom.csv", data: Buffer.from(renderBomCsv(fallback), "utf8") });
+          lines.push("bom.csv  " + String(fallback.lines.length) + " 行 / " + String(fallback.componentCount) + " 个元件（源：" + fallback.circuitFile + "）");
+        } else {
+          lines.push("bom.csv  没生成：" + (report.ok ? "清单为空" : report.error));
+        }
       }
     } catch (error) {
       lines.push("bom.csv  读失败：" + (error instanceof Error ? error.message : String(error)));
     }
   } else {
-    lines.push("bom.csv  跳过：导出目录附近没有 circuit.json（手工画的板子没有 BOM 源）");
+    const fallback = schematicBom();
+    if (fallback !== null && fallback.lines.length > 0) {
+      entries.push({ name: "bom.csv", data: Buffer.from(renderBomCsv(fallback), "utf8") });
+      lines.push("bom.csv  " + String(fallback.lines.length) + " 行 / " + String(fallback.componentCount) + " 个元件（源：" + fallback.circuitFile + "）");
+    } else {
+      lines.push("bom.csv  跳过：导出目录附近既没有 circuit.json，也没有能读的 .kicad_sch（手工板先用 stm32_sch_draw 出一份图纸）");
+    }
   }
   if (input.stepBytes > 0 && input.stepBytes <= 8 * 1024 * 1024) {
     try {

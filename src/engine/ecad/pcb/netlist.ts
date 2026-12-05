@@ -70,7 +70,8 @@ const KIND_BY_FOOTPRINT: { pattern: RegExp; kind: PartKind }[] = [
   { pattern: /(SW_|switch|Button)/iu, kind: "keys" },
 ];
 
-function kindOf(ref: string, footprint: string, pinCount: number): PartKind {
+/** 位号/封装 → 器件类别；落位适配层也用它给网表件分类。 */
+export function kindOf(ref: string, footprint: string, pinCount: number): PartKind {
   for (const rule of KIND_BY_PREFIX) {
     if (rule.pattern.test(ref)) {
       if (rule.kind === "ic" && pinCount >= 24) return "mcu";

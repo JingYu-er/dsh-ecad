@@ -1,7 +1,8 @@
 /**
  * PCB 放置工具（S139）：把算好的落位写进 .kicad_pcb。
  *
- * 只做一件事：读 circuit.json 算落位 → 调 KiCad 自带 python 搬元件存盘。
+ * 只做一件事：把落位算出来，调 KiCad 自带 python 搬元件存盘。事实源二选一：
+ * circuit.json（旧路）或原理图导出的网表（工程里有 .kicad_sch 时的默认建板路径）。
  * 布线、铺铜、检查都在后面的工具里，这里不越界。
  */
 import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, readdirSync } from "node:fs";
@@ -13,7 +14,8 @@ import { locateEcadToolchain } from "../engine/ecad/toolchain.js";
 import { connectPcbIpc } from "../engine/ecad/pcb/ipc.js";
 import { findLatestKicadBuild, planEcadWorkspace } from "../engine/ecad/tsci.js";
 import { readCircuitNetlist } from "../engine/ecad/pcb/netlist.js";
-import { planPlacement } from "../engine/ecad/pcb/placement.js";
+import { exportSchematicNetlist } from "../engine/ecad/pcb/netlist-board.js";
+import { decapGate, NO_SOURCE_ERROR, planFromSources, toPlacementPlan, type PlaceBoardBox } from "../engine/ecad/pcb/place-source.js";
 import { countCopperLayers, ensureDesignRules } from "../engine/ecad/pcb/rules.js";
 import { buildApplyScript, parseApplyOutput } from "../engine/ecad/pcb/apply.js";
 import { defaultSchematicFile } from "../engine/ecad/pcb/layout-check.js";
@@ -126,6 +128,12 @@ function pickBoard(projectDir: string, workspace: { kicadDir: string }, explicit
   }
 }
 
+/** 找摆放要用的原理图：显式路径 > 硬件目录 > hardware/schematic（手绘层）> 工程根。 */
+function locatePlaceSchematic(projectDir: string, hardwareDir: string, explicit?: string): string {
+  if (typeof explicit === "string" && explicit !== "") return resolve(projectDir, explicit);
+  return findRootSchematic(hardwareDir) ?? findRootSchematic(join(hardwareDir, "schematic")) ?? findRootSchematic(projectDir) ?? "";
+}
+
 function newestFile(dir: string, pattern: RegExp, depth = 3): string {
   if (!existsSync(dir)) return "";
   let best = "";
@@ -225,7 +233,7 @@ export function registerPcbTools(ctx: DshContext): void {
   const tool: ToolDefinition = {
     name: PCB_PLACE_TOOL,
     description:
-      "按 circuit.json 的网表与元件尺寸计算落位，再调 KiCad 自带 python 把元件搬进 .kicad_pcb；默认清掉旧走线（重新放置后它们已失效）。只放置，不布线、不铺铜。",
+      "按网表算落位，再调 KiCad 自带 python 把元件搬进 .kicad_pcb：有 circuit.json 走旧路，没有就从 .kicad_sch 导网表再用 planBoard 落位；默认清掉旧走线（重新放置后它们已失效）。只放置，不布线、不铺铜。",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -270,27 +278,37 @@ export function registerPcbTools(ctx: DshContext): void {
       const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
 
       const circuitFile = newestFile(workspace.circuitDir, /^circuit\.json$/u);
-      if (circuitFile === "") return { ...empty, error: "还没有 circuit.json：先跑一次 stm32_ecad_build" };
-      const model = readCircuitNetlist(readFileSync(circuitFile, "utf8"));
-      if (!model.ok) return { ...empty, error: model.error };
-
       const boardFile = pickBoard(resolved.projectDir, workspace, args.boardFile);
-      if (boardFile === "" || !existsSync(boardFile)) return { ...empty, error: "还没有 .kicad_pcb：先跑一次构建，或传 boardFile 指定板子" };
+      if (boardFile === "" || !existsSync(boardFile)) return { ...empty, error: "还没有 .kicad_pcb：先跑一次 stm32_ecad_build，或传 boardFile 指定板子" };
 
-      // 板框以 KiCad 画的那块为准：circuit.json 里的尺寸可能与实际板框不一致。
+      // 板框以 KiCad 画的那块为准：circuit.json 的尺寸与网表估的尺寸都可能和实际不一致。
       const box = readBoardBox(readFileSync(boardFile, "utf8"));
-      const plan = planPlacement(model, box === null ? {} : { widthMm: box.x1 - box.x0, heightMm: box.y1 - box.y0 });
-      if (!plan.ok) return { ...empty, error: plan.error };
+      const boardBox: PlaceBoardBox | null = box === null ? null : { x0Mm: box.x0, y0Mm: box.y0, widthMm: box.x1 - box.x0, heightMm: box.y1 - box.y0 };
 
-      // 落位按「板子左上角为 0」算，写板前要平移到板框原点，否则元件会落到板外。
-      if (box !== null) {
-        for (const item of plan.items) {
-          item.x = Math.round((item.x + box.x0) * 1000) / 1000;
-          item.y = Math.round((item.y + box.y0) * 1000) / 1000;
-        }
-      } else {
-        plan.notes.push("板上没有 Edge.Cuts 板框：按原点 0,0 落位，可能落在板外");
+      // 事实源二选一：有 circuit.json 走旧路；否则从原理图导网表，用同一套 planBoard 落位。
+      const placeSchematic = locatePlaceSchematic(resolved.projectDir, workspace.root, args.schematicFile);
+      let netlistText = "";
+      if (circuitFile === "") {
+        if (placeSchematic === "") return { ...empty, error: NO_SOURCE_ERROR };
+        const netFile = join(tmpdir(), "dsh-ecad-place-" + String(Date.now()) + ".net");
+        const exported = await exportSchematicNetlist({
+          subprocess: ctx.subprocess,
+          toolchain: located.toolchain,
+          schematicFile: placeSchematic,
+          outNet: netFile,
+          timeoutMs: 180_000,
+          signal: exec.signal,
+        });
+        if (!exported.ok) return { ...empty, boardFile, error: "导网表失败：" + exported.error };
+        netlistText = existsSync(netFile) ? readFileSync(netFile, "utf8") : "";
       }
+      const planned = planFromSources({
+        circuitJsonText: circuitFile === "" ? "" : readFileSync(circuitFile, "utf8"),
+        netlistText,
+        board: boardBox,
+      });
+      if (!planned.ok) return { ...empty, boardFile, error: planned.error };
+      const plan = toPlacementPlan(planned);
 
       copyFileSync(boardFile, boardFile + ".bak");
       const script = buildApplyScript({ plan, boardFile, keepTracks: args.keepTracks === true });
@@ -313,21 +331,22 @@ export function registerPcbTools(ctx: DshContext): void {
       const parsed = parseApplyOutput(parsedText);
       if (!parsed.ok) return { ...empty, boardFile, error: "没读到放置结果：脚本没有写出结果文件（板子可能已被锁定或路径不可写）" };
 
-      const notes = [...model.notes, ...plan.notes];
+      const notes = [...planned.notes];
 
       // 板子落下来之后焊盘坐标才知道：把去耦电容拉到它服务的电源脚旁边。
       // 挪一次会改变几何，可能空出更好的位置，所以最多重排四轮、直到没有可挪的。
       if (args.refineDecaps !== false) {
-        const schematicFile = typeof args.schematicFile === "string" && args.schematicFile !== ""
-          ? resolve(resolved.projectDir, args.schematicFile)
-          : defaultSchematicFile(boardFile);
-        if (schematicFile !== "" && args.schematicFile === undefined) notes.push("去耦落位用了板子旁边的原理图：" + basename(schematicFile));
+        const decapSchematic = placeSchematic === "" ? defaultSchematicFile(boardFile) : placeSchematic;
+        if (decapSchematic !== "" && placeSchematic === "") notes.push("去耦落位用了板子旁边的原理图：" + basename(decapSchematic));
+        // 网表模式常常只有板子没有原理图：没有电源脚数据就跳过，并写一句说明。
+        const decapReady = decapGate({ enabled: true, schematicFile: decapSchematic, source: planned.source });
+        if (decapReady.note !== "") notes.push(decapReady.note);
         let total = 0;
         const movedRefs: string[] = [];
-        for (let pass = 0; pass < 3; pass += 1) {
+        for (let pass = 0; decapReady.run && pass < 3; pass += 1) {
           const text = readFileSync(boardFile, "utf8");
           const decap = planDecapMoves(text, {
-            ...(schematicFile === "" ? {} : { schematicFile }),
+            ...(decapSchematic === "" ? {} : { schematicFile: decapSchematic }),
             ...(movedRefs.length === 0 ? {} : { skipRefs: movedRefs }),
           });
           if (pass === 0) notes.push(...decap.notes);
