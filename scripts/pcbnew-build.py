@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 
@@ -264,6 +265,59 @@ def apply_fields(fp, comp) -> None:
 
 
 # --------------------------------------------------------------------------- #
+# 重排（--repack）：按封装实际外形重新货架式摆放
+# --------------------------------------------------------------------------- #
+def repack_board(board, margin_mm: float = 5.0, gap_mm: float = 2.5, min_width_mm: float = 100.0) -> dict:
+    """按封装真实外形重排，解决占位网格不看外形导致的线圈重叠与越界。
+
+    plan 里的坐标来自按位号前缀分行，对 30 mm 的 NFC 线圈这种大件没有意义：
+    它和邻居会落在同一个 25.4 mm 格子里，DRC 同时报 shorting 与 copper_edge。
+    这里用每个封装自己的 bounding box 做货架摆放，再把板框放大到刚好容纳它们。
+    是否启用由命令行开关决定，默认保留 plan 原坐标（已验证的 43/43 行为不变）。
+    """
+    items = []
+    for footprint in board.GetFootprints():
+        box = footprint.GetBoundingBox(False, False)
+        items.append((footprint, pcbnew.ToMM(box.GetWidth()), pcbnew.ToMM(box.GetHeight())))
+    if not items:
+        return {"parts": 0, "widthMm": 0, "heightMm": 0}
+    # 板宽取总面积的平方根再放宽一点：太窄会排成细长条，太宽则布线路径变长。
+    total_area = sum((width + gap_mm) * (height + gap_mm) for _, width, height in items)
+    max_width = max(min_width_mm, math.sqrt(total_area) * 1.15)
+    cursor_x, cursor_y, row_height = margin_mm, margin_mm, 0.0
+    for footprint, width, height in items:
+        if cursor_x + width + margin_mm > max_width and cursor_x > margin_mm:
+            cursor_x = margin_mm
+            cursor_y += row_height + gap_mm
+            row_height = 0.0
+        box = footprint.GetBoundingBox(False, False)
+        centre = box.Centre()
+        target_x, target_y = cursor_x + width / 2.0, cursor_y + height / 2.0
+        position = footprint.GetPosition()
+        footprint.SetPosition(
+            pcbnew.VECTOR2I(
+                position.x + mm2i(target_x) - centre.x,
+                position.y + mm2i(target_y) - centre.y,
+            )
+        )
+        cursor_x += width + gap_mm
+        row_height = max(row_height, height)
+    # 板框按「摆放游标」和「实际外形包围盒」的较大者取：
+    # 有些封装的 bounding box 不含个别焊盘（R41 实测伸出框外 0.17 mm），
+    # 只信游标会把焊盘留在板边外，DRC 就报 copper_edge_clearance。
+    right, bottom = cursor_x - gap_mm, cursor_y + row_height
+    for footprint in board.GetFootprints():
+        box = footprint.GetBoundingBox(False, False)
+        right = max(right, pcbnew.ToMM(box.GetRight()))
+        bottom = max(bottom, pcbnew.ToMM(box.GetBottom()))
+    return {
+        "parts": len(items),
+        "widthMm": round(right + margin_mm, 3),
+        "heightMm": round(bottom + margin_mm, 3),
+    }
+
+
+# --------------------------------------------------------------------------- #
 # 主流程
 # --------------------------------------------------------------------------- #
 def main(argv=None) -> int:
@@ -278,6 +332,8 @@ def main(argv=None) -> int:
         metavar="BOARD",
         help="旧板文件，库缺封装时按位号克隆（可多次）",
     )
+    parser.add_argument("--repack", action="store_true", help="按封装实际外形重排并放大板框（默认沿用 plan 坐标）")
+    parser.add_argument("--repack-gap", type=float, default=2.5, help="重排间距 mm，默认 2.5")
     args = parser.parse_args(argv)
 
     with open(args.plan, "r", encoding="utf-8") as handle:
@@ -349,6 +405,16 @@ def main(argv=None) -> int:
         unnumbered_pads += unnumbered
         placed += 1
 
+    repack = None
+    if args.repack:
+        repack = repack_board(board, gap_mm=args.repack_gap)
+        # 旧板框是按 plan 估的，重排后必须换掉，否则元件还在框外。
+        for item in list(board.GetDrawings()):
+            if item.GetLayer() == pcbnew.Edge_Cuts:
+                board.Remove(item)
+        add_outline(board, {"originMm": [0, 0], "widthMm": repack["widthMm"], "heightMm": repack["heightMm"]})
+        log(f"重排：{repack['parts']} 件，板框 {repack['widthMm']}x{repack['heightMm']} mm")
+
     # SaveBoard 覆写已存在的目标文件会挂住（pcbnew 10.0.7 实测），先写临时文件再原子替换。
     tmp_path = out_path + ".building"
     if os.path.exists(tmp_path):
@@ -371,6 +437,7 @@ def main(argv=None) -> int:
         "skipped": skipped,
         "embedded": embedded_info,
         "board": plan.get("board") or {},
+        "repack": repack,
         "footprintsDir": footprints_dir,
     }
     log(f"完成：placed {placed}（库 {from_lib} / embedded {from_embedded}），网络 {len(net_cache)}，跳过 {len(skipped)}")

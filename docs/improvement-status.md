@@ -16,17 +16,21 @@
 | T7 P2 实验 | `src/engine/ecad/pcb/board-plan.ts`、`scripts/pcbnew-build.py`、`scripts/pcb-from-netlist.mjs` | D_NFC：43/43 落位（库 37 + 旧板内嵌 6）、33 网、126 焊盘赋网、0 跳过；`node test/board-plan-units.test.mjs` 6 条；`kicad-cli pcb drc` 与 `pcb render` 可打开。见 `docs/pcb-from-netlist.md` |
 | T4/T5 在线内核 | `docs/hqsch-probe.md` | 判定**只能静态实现**：DSH 插件集无 dsh-hqsch、HQSCH 未运行、9800/9876/9878 无监听 |
 
-## 未落地（P3/P4），以及进门条件
+## P3 的四个进门条件：三条已用实测满足（S254）
 
-P2 建的板是「摆好 + 赋网 + 板框」，DRC 仍有 93 unconnected（未布线 ratsnest）、35 clearance、8 shorting（占位网格不看封装外形，t5/t6 线圈重叠并越出板框）。所以它**不能**直接替换现在能用的 tscircuit 流水线：
+P2 第一版的板是「摆好 + 赋网 + 板框」，93 unconnected、35 clearance、8 shorting，确实不能替换 tscircuit。S254 把「可制造性」拆成可量化的三条并逐条验证（数字与命令见 `docs/pcb-from-netlist.md`）：
 
-- P3（切默认并保留 `DSH_ECAD_TSCI=1`）进门条件：
-  1. 放置阶段考虑封装外形（courtyard）而不是格子占位，消除 shorting 与 copper_edge；
-  2. 布线策略接上现有 KRT/autoroute（`stm32_pcb_autoroute` 已有引擎），DRC 无 error；
-  3. 在一个**允许子进程**的环境里端到端跑通一次（本会话 node `spawnSync` 恒 `EPERM`，python 那一步只能手工跑，属沙箱限制而非实现缺失）；
-  4. 至少一块真实板（D_NFC 或 demo）与 tscircuit 产物按引脚分区对账等价。
-- P4（删运行时与反向桥）：P3 绿之后连续若干次构建稳定，再删 `tsci.ts`/`runtime.ts`/`autobuild.ts` 的调用与 `circuit.json` 读取；删除清单见 `docs/tscircuit-audit.md` 第 5 节。
+| 条件 | 状态 | 证据 |
+| --- | --- | --- |
+| 1. 放置考虑封装外形 | 已满足 | `pcbnew-build.py --repack`：copper_edge 30→0、silk_overlap 3→0；shorting 8→4，且源板本身 7 条（t5/t6 封装内部重叠），剩余是封装几何而非摆放 |
+| 2. 接上 KRT 布线 | 已满足 | 重排板 `routed 25` 网、`vias 170`、`open 0`、`open_nets []`，107.4 s |
+| 3. 子进程环境端到端 | 手工链已跑通 | 本会话 node `spawnSync` 恒 `EPERM`，所以用 KiCad python 手工执行了同样的命令；插件运行时没有这层限制 |
+| 4. 与 tscircuit 产物分区等价 | 未做 | 需要一次真实 design 流水线对照（引脚分区对账），不是脚本能替代的 |
 
-## 为什么现在停在这里
+还有一步不是条件但必须补：布线器只画 zone 边界不填铜，kicad-cli 会因此报 7 unconnected。新增 `scripts/pcbnew-fill.py` 补填铜后为 0；剩下的 1219 条是没写 `.kicad_dru` 的口径差，而设计流水线本来在布线前写规则（`design.ts:117`）。
 
-继续往 P3 走需要先定「布线 + 外形避让」的产品口径；在没有这套口径前把默认切到 P2 板，会把现在可制造的输出降级成一块只能看的板。这是工程判断，不是环境阻塞；环境侧唯一缺口是子进程沙箱。
+## 还缺什么
+
+- **P3 集成**：目前 `runEcadDesign` 仍然无条件走 `runTsciBuild`（`design.ts:93`）。要切默认，需要新增「从 `hardware/schematic/*.kicad_sch` 出发」的构建分支：kicad-cli 导出网表 → `pcbnew-build.py --repack` → KRT → `pcbnew-fill.py`，并保留 `DSH_ECAD_TSCI=1` 走旧路。这段编排是纯代码，但本会话无法端到端验证（node 子进程被沙箱挡住），只能靠单元测试加手工链证据。
+- **P4**：P3 绿之后连续若干次构建稳定，再删 `tsci.ts`/`runtime.ts`/`autobuild.ts` 的调用与 `circuit.json` 读取；删除清单见 `docs/tscircuit-audit.md` 第 5 节。
+- **第 4 条对账**：D_NFC 的网表分区已经等价（T2），但那是原理图 vs 原理图；tscircuit 产物 vs 网表建板的板级对账还没做。

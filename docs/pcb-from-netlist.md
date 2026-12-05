@@ -67,6 +67,32 @@ t5/t6 是 NFC 线圈，被排到板底后与 U17/U18 重叠并越出板边——
 渲染证明能打开：`pcb render` 出 1568x872 PNG（43 件含 J4 USB、J6 4pin、U19-U21 WLCSP、底部 t5/t6 线圈），
 `pcb export svg` 出 189,235 字节矢量图。注意 SVG **必须**带 `--layers`，否则报「至少要指定一层」退出 1。
 
+## 重排与布线实测（S254）
+
+P2 的第一版把 plan 坐标直接落到板上：按位号前缀分行，对 30 mm 的 NFC 线圈没有意义——它和邻居落在同一个 25.4 mm 格子里。DRC 后果可量化：`shorting_items` 8、`copper_edge_clearance` 30、`silk_overlap` 3。
+
+`--repack` 用每个封装自己的 bounding box 做货架摆放，板框取「摆放游标」与「实际外形包围盒」的较大者（有些封装 bbox 不含个别焊盘，R41 实测伸出 0.17 mm）。43 件重排后板框 99.285 × 112.206 mm：
+
+| 判据 | 重排前 | 重排后 | 源板 D_NFC.kicad_pcb |
+| --- | --- | --- | --- |
+| shorting_items | 8 | 4 | 7 |
+| copper_edge_clearance | 30 | 0 | 0 |
+| silk_overlap / silk_edge | 3 / 1 | 0 / 0 | 0 / 0 |
+| clearance | 35 | 36 | 1 |
+| unconnected_items | 93 | 93 | 3 |
+
+源板本身有 7 条 shorting：t5/t6 线圈封装里，无网络的 PTH 定位盘与信号焊盘在封装内部就重叠。所以重排后剩的 4 条不是摆放引入，是照搬封装几何的必然结果；清零要改这两个自定义封装，挪位置没用。
+
+### 布线：0 open 可以达到
+
+把重排板交给 KiCadRoutingTools（`~/.dsh-ecad/kicad-routing-tools/py_router/autoroute.py`）：`routed 25` 网、`vias 170`、`open 0`、`open_nets []`，布线步 107.4 s，整条流水线 139.6 s；布线器自报 8 条 DRC，全是 t5/t6 的 track-hole。
+
+### 铺铜：`0 open` 与 `0 unconnected` 差一步
+
+布线器退出时平面只有边界、没有填铜，kicad-cli 因此报 7 条 unconnected（U19/U20/U21 的 GND 焊盘与两段 GND 走线）。补 `scripts/pcbnew-fill.py` 后同一块板是 **0 unconnected**；此时 1219 条违规全是规则口径问题：板子没有 `.kicad_dru`，kicad-cli 按默认 0.2 mm 间距 / 0.2 mm 线宽 / 0.3 mm 过孔判，而布线器按 0.1 / 0.1 / 0.45-0.2 布。设计流水线在布线前就写 `.kicad_dru`（`design.ts:117`），所以这条差异只存在于手工实验里。
+
+结论：去掉 tscircuit 后，「43/43 落位 → 0 open → 0 unconnected」这条链路在本机可复现。剩下的不是能力问题，是默认值问题——见 `docs/improvement-status.md` 的 P3 进门条件。
+
 ## 已知限制
 
 1. **未布线**：只到「摆放 + 网络 + 板框」。93 个未连接项就是这么来的，后续人工布线或接布线引擎。
