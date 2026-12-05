@@ -14,6 +14,7 @@ import { readFileSync } from "node:fs";
 import { locateCubemxDb, readMcuFacts, resolveDbPinName } from "../engine/cubemx-db.js";
 import { resolveSearchConfig } from "../data/search-roots.js";
 import { checkSchematic } from "../engine/schematic/checks.js";
+import { checkSchematicFile, type GateReport } from "../engine/schematic/gate.js";
 import { findRootSchematic, readSchematic, type SchematicReport } from "../engine/schematic/model.js";
 import { draftIoc } from "../engine/schematic/to-ioc.js";
 import { runSchematicReview } from "../engine/schematic/review.js";
@@ -53,6 +54,8 @@ const pinViewSchema: JsonSchema = {
 export interface SchLoad {
   readonly report: SchematicReport | null;
   readonly error: string;
+  /** 03-验收检查那 8 条文本判据的结果；没有图纸时为 null。 */
+  readonly gate: GateReport | null;
 }
 
 /**
@@ -69,18 +72,22 @@ export function loadSchematic(projectDir: string, rootFile: string): SchLoad {
       return {
         report: null,
         error: "工程里没有 KiCad 原理图：把 KiCad 工程放到 hardware/ 下，或在 dsh-stm32.conf 里写 hardware=目录名",
+        gate: null,
       };
     }
     const found = findRootSchematic(hardwareDir);
     if (found === null || found === "") {
-      return { report: null, error: `硬件目录里没有 .kicad_sch：${hardwareDir}` };
+      return { report: null, error: `硬件目录里没有 .kicad_sch：${hardwareDir}`, gate: null };
     }
     root = found;
   }
   try {
-    return { report: readSchematic(root).report, error: "" };
+    const report = readSchematic(root).report;
+    // 判据对着图纸文本跑，所以放在读图之后、交给工具之前：任何一次读图都顺带体检。
+    const gate = checkSchematicFile(root, { blockCount: report.sheets.length });
+    return { report, error: "", gate };
   } catch (error) {
-    return { report: null, error: `原理图解析失败：${error instanceof Error ? error.message : String(error)}` };
+    return { report: null, error: `原理图解析失败：${error instanceof Error ? error.message : String(error)}`, gate: null };
   }
 }
 
@@ -547,14 +554,27 @@ export function registerSchematicTools(ctx: DshContext): void {
       });
       const floor = args.severity === "error" ? 0 : args.severity === "warning" ? 1 : 2;
       const rank = { error: 0, warning: 1, info: 2 } as const;
+      // 03-验收检查的 8 条文本判据不合格时按 error 报：它们本来就和网表一样是硬门槛。
+      const gateFailures = loaded.gate === null ? [] : loaded.gate.checks.filter((item) => !item.passed);
+      const gateFindings = gateFailures.map((item) => ({
+        rule: "gate:" + item.id,
+        severity: "error" as const,
+        message: item.label + "：" + item.detail,
+        evidence: String(item.count),
+      }));
+      if (loaded.gate !== null) {
+        const passed = loaded.gate.checks.filter((item) => item.passed).length;
+        notes.push("03-验收检查 " + String(passed) + "/" + String(loaded.gate.checks.length) + " 条通过");
+      }
       const findings = check.findings
         .filter((finding) => rank[finding.severity] <= floor)
-        .map((finding) => ({ rule: finding.rule, severity: finding.severity, message: finding.message, evidence: finding.evidence }));
+        .map((finding) => ({ rule: finding.rule, severity: finding.severity, message: finding.message, evidence: finding.evidence }))
+        .concat(gateFindings);
       return {
         ok: true,
         message: "",
         findings,
-        errors: check.summary.errors,
+        errors: check.summary.errors + gateFindings.length,
         warnings: check.summary.warnings,
         infos: check.summary.infos,
         pcbSummary: check.pcb === null ? "" : check.pcb.summary,

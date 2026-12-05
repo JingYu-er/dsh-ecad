@@ -79,7 +79,7 @@ dsh plugin --profile desktop add dsh-ecad
 | --- | --- |
 | `ecad_sch_read` | 读图：图纸树、元件与引脚网络、网表、模块框图 |
 | `ecad_sch_pins` | 主控每个引脚的网络 + CubeMX 复用候选 |
-| `ecad_sch_check` | 规则检查（调试口/电源/BOOT0/缺值/网络冲突），可选与 PCB、`.ioc` 对账 |
+| `ecad_sch_check` | 规则检查（调试口/电源/BOOT0/缺值/网络冲突）+ 03-验收检查 8 条文本判据，可选与 PCB、`.ioc` 对账 |
 | `ecad_sch_review` | 一键评审：读图 → 规则检查 → 与 `.ioc` 对账 → 配置草案 |
 | `ecad_sch_to_ioc` | 把连接转成 `.ioc` 配置草案（建议 + 置信度，软件模拟单独列） |
 | `stm32_sch_draw` | 手绘层：`seed` 拷底图；`wire`/`label`/`clone`/`move`/`remove`/`place`；写盘后用 `kicad-cli` 导网表校验 |
@@ -219,3 +219,5 @@ tscircuit、poppler）各自保留其许可证。
 
 - [使用与维护指南](docs/reading-guide.md)
 - [开发笔记](docs/development-notes.md)（硬件侧条目 S90 起；S1–S89 属于拆分前的固件侧）
+- [原理图流水线](docs/schematic-pipeline.md)（读图 → 网表 → 重画 → 体检）
+- [tscircuit 依赖审计](docs/tscircuit-audit.md)（哪些地方还挂着它、按阶段怎么摘）

@@ -1926,10 +1926,11 @@ test("一致性门禁：读出拆网/缺焊盘/悬空件，图纸更新过就报
   assert.equal(report.ok, true, report.error);
   assert.equal(report.state, "mismatch");
   assert.equal(report.compared, 25);
-  assert.equal(report.matched, 24);
-  assert.equal(report.split, 1);
+  assert.equal(report.matched, 25);
+  // 并网修正后 GND 不再被判成拆网（S251）。
+  assert.equal(report.split, 0);
   assert.equal(report.missingPads, 4);
-  assert.ok(report.findings.some((finding) => finding.id === "gate.net-split" && finding.severity === "error"));
+  assert.equal(report.findings.some((finding) => finding.id === "gate.net-split"), false);
   assert.ok(report.findings.some((finding) => finding.id === "gate.pad-missing"));
   assert.ok(report.findings.some((finding) => finding.id === "gate.component-unconnected"));
   assert.ok(report.notes.some((note) => note.includes("没接到任何网络")));

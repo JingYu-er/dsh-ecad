@@ -79,7 +79,7 @@ Nothing is guessed: `jlcpcb:C<code>` in the source decides the BOM part, the foo
 | --- | --- |
 | `ecad_sch_read` | sheets, symbols, pin nets, netlist, module blocks |
 | `ecad_sch_pins` | per-pin nets plus CubeMX alternate-function candidates |
-| `ecad_sch_check` | rule check, optionally against the PCB and `.ioc` |
+| `ecad_sch_check` | rule check (plus the 8 text criteria of the acceptance script), optionally against the PCB and `.ioc` |
 | `ecad_sch_review` | read, check, reconcile with `.ioc`, draft the configuration |
 | `ecad_sch_to_ioc` | convert connections into an `.ioc` draft with confidence |
 | `stm32_sch_draw` | hand-drawn layer: seed, wire, label, clone, move, remove, place |
@@ -178,3 +178,5 @@ keep their own licenses.
 
 - [Reading guide](docs/reading-guide.md)
 - [Development notes](docs/development-notes.md)
+- [Schematic pipeline](docs/schematic-pipeline.md) (read → netlist → re-draw → gate)
+- [tscircuit dependency audit](docs/tscircuit-audit.md)

@@ -80,9 +80,21 @@ function distance(a: SchPoint, b: SchPoint): number {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
-/** 把点吸附到最近的导线端点或线身；超出容差返回 null。 */
-function snapToWire(wires: readonly { a: SchPoint; b: SchPoint }[], point: SchPoint): SchPoint | null {
+interface WireSnap {
+  readonly point: SchPoint;
+  readonly wire: { a: SchPoint; b: SchPoint };
+}
+
+/**
+ * 把点吸附到最近的导线端点或线身；超出容差返回 null。
+ *
+ * 必须把命中的导线一起带回去：标号常常压在线身中间（KiCad 允许），
+ * 只返回投影坐标会造出一个既不等于端点、也没和端点合并的新节点，
+ * 那张图就会「看起来连着、算起来断着」。
+ */
+function snapToWire(wires: readonly { a: SchPoint; b: SchPoint }[], point: SchPoint): WireSnap | null {
   let best: SchPoint | null = null;
+  let bestWire: { a: SchPoint; b: SchPoint } | null = null;
   let bestDistance = SNAP_MM;
   for (const wire of wires) {
     for (const end of [wire.a, wire.b]) {
@@ -90,6 +102,7 @@ function snapToWire(wires: readonly { a: SchPoint; b: SchPoint }[], point: SchPo
       if (d < bestDistance) {
         bestDistance = d;
         best = end;
+        bestWire = wire;
       }
     }
     const dx = wire.b.x - wire.a.x;
@@ -102,9 +115,10 @@ function snapToWire(wires: readonly { a: SchPoint; b: SchPoint }[], point: SchPo
     if (d < bestDistance) {
       bestDistance = d;
       best = projection;
+      bestWire = wire;
     }
   }
-  return best;
+  return best === null || bestWire === null ? null : { point: best, wire: bestWire };
 }
 
 function pinsOfSymbol(sheet: SchFile, symbol: SchSymbol): readonly { number: string; name: string; x: number; y: number; kind: string }[] {
@@ -133,8 +147,38 @@ export function buildSheetNets(sheet: SchFile): SheetNetResult {
   }
 
   const attach = (point: SchPoint): string => {
-    const snapped = snapToWire(sheet.wires, point);
-    return snapped === null ? node(point.x, point.y) : node(snapped.x, snapped.y);
+    // 一、端点：解析出来的坐标可能只差一点点，用容差吸附到最近的端点。
+    let nearest: SchPoint | null = null;
+    let nearestDistance = SNAP_MM;
+    for (const wire of sheet.wires) {
+      for (const end of [wire.a, wire.b]) {
+        const d = distance(end, point);
+        if (d < nearestDistance) {
+          nearestDistance = d;
+          nearest = end;
+        }
+      }
+    }
+    if (nearest !== null) return node(nearest.x, nearest.y);
+    // 二、线身：KiCad 允许标号压在线中间，但只有真正落在这条线上才算连通。
+    // 容差必须极小，否则「从旁边擦过」的导线会把两个互不相干的网络焊在一起
+    // （实测 0.35 mm 就能把 VCC/GND 连成同一个网，而 kicad-cli 认为它们是分开的）。
+    const onWireMm = 0.01;
+    for (const wire of sheet.wires) {
+      const dx = wire.b.x - wire.a.x;
+      const dy = wire.b.y - wire.a.y;
+      const lengthSquared = dx * dx + dy * dy;
+      if (lengthSquared === 0) continue;
+      const t = Math.max(0, Math.min(1, ((point.x - wire.a.x) * dx + (point.y - wire.a.y) * dy) / lengthSquared));
+      const px = wire.a.x + t * dx;
+      const py = wire.a.y + t * dy;
+      if (distance({ x: px, y: py }, point) > onWireMm) continue;
+      const key = node(px, py);
+      dsu.union(key, node(wire.a.x, wire.a.y));
+      dsu.union(key, node(wire.b.x, wire.b.y));
+      return key;
+    }
+    return node(point.x, point.y);
   };
 
   const labelRecords: { name: string; kind: SchLabelKind; node: string }[] = [];
@@ -162,6 +206,7 @@ export function buildSheetNets(sheet: SchFile): SheetNetResult {
     for (const pin of placedPins) {
       const snapped = snapToWire(sheet.wires, { x: pin.x, y: pin.y });
       if (snapped === null) floating.push(`${symbol.ref}.${pin.number}`);
+      // 引脚压在线身中段时也要并进这条线（否则「引脚悬空 0 条」但网是断的）。
       pinRecords.push({
         key: `${symbol.ref}:${pin.number}`,
         ref: symbol.ref,
@@ -203,6 +248,17 @@ export function buildSheetNets(sheet: SchFile): SheetNetResult {
       const other = nodes[i];
       if (first !== undefined && other !== undefined) dsu.union(first, other);
     }
+  }
+
+  // 同一张图纸里，电源符号与标号同名就是同一个网：KiCad 的网名在这张图内是统一的
+  // （电源符号只是"把名字画成器件"，标号是"把名字写在线旁"，同名即同网）。
+  // 少了这一步，VCC 会以 power 与 label 两种身份各成一张网：同一张图上出现两个同名网络，
+  // 一个带 18 只脚、一个带 3 只脚，按名称比对的差异看不出来，只有引脚分区能抓到。
+  for (const [name, powerNodes] of byPower) {
+    const labelOnes = labelNodes.get(name);
+    const first = powerNodes[0];
+    if (first === undefined || labelOnes === undefined) continue;
+    for (const other of labelOnes) dsu.union(first, other);
   }
 
   interface Group {

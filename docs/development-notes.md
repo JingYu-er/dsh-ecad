@@ -9342,6 +9342,20 @@ v0.1.7（2026-11-12）之后仓库里积了 100 个提交、S1–S89 一整条�
 - 验证：全量 **88 套件 / 1198 pass / 0 fail**、ACCEPTANCE OK、包体 2087.1 KB / 334 文件。
 - 教训：**符号里没有的信息要去封装与位号里找**，但找回来的结论要写进 warnings，让人知道这是推断而不是事实。
 
+### 一百四十、原理图重画：读图→网表→重画 这条链路自己说了算（S132）
+
+- 动机：原理图此前是 tscircuit 产物的副产物（`tsci build` → `dist/kicad/*.kicad_sch`），布局、隐藏字段、位号位置都改不动；要「图由我们排」只能自己写 `.kicad_sch`。新链路是 `readSchematic`（读图）→ `snapshotOf`（网表快照）→ `emitSchematic`（用 vendor 的华秋 builder 重画）→ `checkSchematicFile`（8 条文本判据）。
+- 分页与符号：`planPages` 按功能块切页；`symbol-map` / `symbol-library` 负责定位符号（参考子集 → 官方库 → 从源图 `lib_symbols` 抽内嵌定义）。层次图的自定义符号定义在**子页**里，只从根图抽会全部丢失，所以 `emit` 要收 `sourceSchematics` 逐张试。
+- 坑一（坐标）：builder 的 `addSymbol.at` 与 `region.pin()` 都是**局部坐标**，只有 `region.at(point)` 给绝对坐标。混着比会把右侧引脚判成左侧，引线横穿符号本体。
+- 坑二（短路）：`attachPinLabels` 用「该侧最宽网名」算整侧共用的引线基线（11 字 = 16.51 mm），一只宽网名的脚就能把整侧引线拉到邻器件头上；U19 右侧与 U20 左侧的引线在 `(36.83,54.61)` 精确共用端点，于是 VCC 并进 GND。现在引线只占自己那格的一半（`leadLengthFor`），成组路径用 `alignAt` 覆盖 builder 自算基线。
+- 坑三（读图端）：KiCad 允许标号压在线中间。早期 `snapToWire` 用 0.35 mm 容差投影，投影点是新键、没和导线端点并查集，网络名因此丢失、引脚变 `N$n`；改成「只在真正落在线身（0.01 mm）时并入两端点」后网表才对上。容差不能大：0.35 mm 会把从旁边擦过的导线焊在一起。
+- 坑四（gate 口径）：`03-验收检查` 的「空 Value」判据扫全文，会把 `lib_symbols` 里的库定义算进去；跳过 `lib_symbols` 子树后才与图纸实例口径一致。
+- 并网语义：同一张图里电源符号与同名标签在 KiCad 里共用一个网名，此前只合并 power↔power / label↔label，会把 VCC 拆成 18 脚与 3 脚两条网；补上跨类合并后网络数 35→33，与 kicad-cli 完全一致。
+- 验收不靠肉眼：① 同一模型连画两次字节一致（`stableUuids` 固定 builder 的随机 uuid）；② 8 条文本判据全过；③ 与源图的**引脚分区**等价（`partitionDiff`，忽略网名只看连通簇）；④ kicad-cli 能导出网表。④ 在沙箱里要手工在 bash 跑（node 里 `spawnSync` 恒 `EPERM`），`scripts/netlist-parity.mjs a.net b.net` 直接比较两份 `.net` 的引脚分区。
+- 实测 D_NFC：43 器件摆放 42、跳过 1（`1_other:D_NFC_step` 是无 unit 的机械符号）、6 个功能块、123 条引脚标签、确定性 true、8 判据全过、引脚分区与源图等价。`J1` 缺件与密脚 `LABEL_PITCH_TIGHT` 是剩余可读性问题，不影响连接。
+- 验证：`npx tsc` 干净、`for f in test/*.test.mjs` **41 套件全绿**（新增 emit/gate/netlist/pages/symbol-* 等七个套件）。
+- 教训：**「看起来画出来了」不等于对**。原理图可以画得整整齐齐却把 VCC 和 GND 并成一条网，只有拿引脚分区与第三方网表对账才能发现；builder 那些「聪明」默认值（整侧共用引线基线、标签放线中间）正是这类错误的来源。
+
 ### 一百三十九、合并焊盘：tscircuit 层做不了，导出后做（S131）
 
 - 实验一（对象注入）：把同坐标焊盘并成 `A1,B12` 的单焊盘对象，用 `footprint={obj}` 传给 `<connector>` 与 `<chip>`。**两个元件都得到 0 个 port**——tscuit 的 port 是按封装引脚数生成的，对象注入不产生 port，`<trace from=".J1 > .pin1" />` 直接报 `Could not find port for selector`。此路不通。

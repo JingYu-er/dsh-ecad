@@ -6,6 +6,9 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 /** 仓库内锁定副本。lib/engine/schematic/ 与 src/engine/schematic/ 向上三级都是包根。 */
 export const VENDORED_BUILDER = resolve(dirname(fileURLToPath(import.meta.url)), "../../../vendor/huaqiu-schematic-builder/builder.js");
 
+/** 仓库内锁定的模板目录：frame-style.json / module-frame.kicad_sch.fragment / project.kicad_pro。 */
+export const VENDORED_TEMPLATES = resolve(dirname(fileURLToPath(import.meta.url)), "../../../vendor/huaqiu-schematic-builder");
+
 export type UpstreamPoint = [number, number];
 export type UpstreamEndpoint = UpstreamPoint | { reference: string; pin: string };
 
@@ -58,8 +61,32 @@ export interface UpstreamSchematic {
   marker(kind: "junction" | "no_connect", at: UpstreamEndpoint): string;
   hierarchicalLabel(name: string, at: UpstreamEndpoint, angle?: number): string;
   frame(spec: { name: string; description: string; start: UpstreamPoint; end: UpstreamPoint } | { name: string; description: string; autoBounds: true; objectUuids?: string[]; excludeUuids?: string[] }): void;
+  planPowerPlacements(spec: { libraryPath: string; nets: Record<string, string>; clearanceMm?: number; maxMoveMm?: number }): { placements: Record<string, { at: UpstreamPoint; via?: UpstreamPoint[]; angle?: 0 | 90 | 180 | 270; valueAt?: UpstreamPoint }> };
+  replacePowerLabels(spec: { libraryPath: string; nets: Record<string, string>; placements?: Record<string, { at: UpstreamPoint; via?: UpstreamPoint[]; angle?: 0 | 90 | 180 | 270; valueAt?: UpstreamPoint }> }): unknown[];
   render(): { schematic: string; project: string; resolvedFrames: UpstreamFrame[]; changes: Record<string, number> };
   save(directory: string): { schematicPath: string; projectPath: string; frames: UpstreamFrame[]; layoutWarnings: unknown[] };
+}
+
+/** readDesignPlan 的返回值：builder 要求同时给出路径与 sha256，缺一不可。 */
+export interface UpstreamDesignPlan {
+  path: string;
+  sha256: string;
+  text: string;
+}
+
+export interface UpstreamPinLabelSpec {
+  reference: string;
+  pins: { pin: string; net: string }[];
+  direction: "left" | "right" | "up" | "down";
+  length?: number;
+  alignAt?: number;
+  minPitch?: number;
+  textPosition?: "overWire" | "outside";
+}
+
+export interface UpstreamPinLabelResult {
+  items: { pin: string; net: string; at: UpstreamPoint; end: UpstreamPoint; label: unknown }[];
+  warnings: { code: string; pins?: string[]; pitch?: number }[];
 }
 
 export interface UpstreamBuilder {
@@ -75,6 +102,8 @@ export interface UpstreamBuilder {
   gridPoint(point: readonly number[]): UpstreamPoint;
   SCHEMATIC_GRID_MM: number;
   resolveKiCadPaths(executable?: string, env?: NodeJS.ProcessEnv): { kicadCliPath: string; symbolDir?: string };
+  readDesignPlan(path: string): UpstreamDesignPlan;
+  attachPinLabels(target: UpstreamRegion, spec: UpstreamPinLabelSpec): UpstreamPinLabelResult;
 }
 
 /** 已安装的华秋插件里的同一入口；仅在仓库内副本缺失时作为回退。 */

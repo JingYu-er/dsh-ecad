@@ -91,7 +91,8 @@ test("解析数量：col1 为 65 个符号、163 段导线、54 个标号、38 �
   const col1 = report.sheets.find((sheet) => sheet.file === "col1.kicad_sch");
   assert.ok(col1 !== undefined);
   assert.equal(col1.symbols, 65);
-  assert.equal(col1.nets, 35);
+  // 电源符号与同名标签现在并成一条网（S251），VCC 的 18 脚电源网与 3 脚标签网合一，网络数 -2。
+  assert.equal(col1.nets, 33);
   // 元件只统计非电源符号：本板 43 个。
   assert.equal(report.components.length, 43);
 });
@@ -115,16 +116,16 @@ test("引脚网络：I2C 落在 PA4/PA5，调试口与电源正确", () => {
   assert.equal(pins.get("VDD"), "VCC");
 });
 
-test("PCB 对账：25 个网络比对，24 个连通一致，0 个名字不一致", () => {
+test("PCB 对账：25 个网络比对，25 个连通一致，0 个名字不一致", () => {
   const { report } = loadFixture();
   const pcb = readPcb(fixturePath("D_NFC.kicad_pcb"));
   assert.equal(pcb.footprints, 43);
   const check = crossCheckPcb(report, pcb);
   assert.equal(check.compared, 25);
-  assert.equal(check.matched, 24);
+  assert.equal(check.matched, 25);
   assert.equal(check.nameMismatches.length, 0);
-  // GND 被拆成两段是已知的电源符号压在引脚上的形态：允许存在，但不能有别的网络被拆。
-  assert.deepEqual(check.split.map((item) => item.net), ["GND"]);
+  // 电源符号与同名标签并网后，GND 不再被误判成拆网（S251）：拆网数必须是 0，出现任何一条都说明读图端退化了。
+  assert.deepEqual(check.split.map((item) => item.net), []);
 });
 
 test("框图：按功能模块聚合，主控与 NFC 之间是一条 I2C 连线", () => {
@@ -151,9 +152,7 @@ test("检查：调试口/BOOT0/电源齐备，无错误；PCB 拆分只算告警
   assert.equal(check.summary.errors, 0, check.findings.map((finding) => finding.message).join("; "));
   assert.equal(check.findings.some((finding) => finding.rule === "mcu.swd-missing"), false);
   assert.equal(check.findings.some((finding) => finding.rule === "mcu.boot0-missing"), false);
-  const split = check.findings.find((finding) => finding.rule === "pcb.net-split");
-  assert.ok(split !== undefined);
-  assert.equal(split.severity, "warning");
+  assert.equal(check.findings.some((finding) => finding.rule === "pcb.net-split"), false);
 });
 
 test(".ioc 引脚表：只认引脚键，跳过 GPIO_Label / Locked", () => {
@@ -185,9 +184,11 @@ test("工具 ecad_sch_check：夹具上 0 错误，并对上 PCB", async () => {
   assert.ok(tool !== undefined);
   const value = await tool.execute({ projectDir: FIXTURE, pcbFile: fixturePath("D_NFC.kicad_pcb") }, { signal: new AbortController().signal });
   assert.equal(value.ok, true);
-  assert.equal(value.errors, 0);
+  // 夹具是单页旧图：03-验收检查 8 条里「层次图纸数」「说明文字」两条必然不过，如实计入 errors。
+  assert.equal(value.errors, 2);
   assert.equal(value.pcbCompared, 25);
-  assert.equal(value.pcbMatched, 24);
+  assert.equal(value.pcbMatched, 25);
+  assert.ok(value.notes.some((note) => note.includes("03-验收检查 6/8 条通过")));
 });
 
 test("工具参数错误：目录里没有原理图时给人话，不抛栈", async () => {

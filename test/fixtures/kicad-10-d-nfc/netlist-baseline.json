@@ -1,0 +1,9 @@
+{
+  "note": "D_NFC 夹具的网络表基线：电气内容（器件/网络/引脚归属）的回归锚点。改动夹具后重新跑 node scripts/netlist-baseline.mjs 并更新本文件，先确认差异是想要的。",
+  "rootFile": "D_NFC.kicad_sch",
+  "parts": 43,
+  "nets": 33,
+  "pinsConnected": 123,
+  "bytes": 27122,
+  "sha256": "5c43395032af151d99e613331ce17dd46bad6f75a7112e9645f2369522f915c6"
+}
