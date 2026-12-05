@@ -1,4 +1,4 @@
-# 原理图 / PCB 改进计划状态（截至 S253）
+# 原理图 / PCB 改进计划状态（截至 S262）
 
 这份文档回答一件事：`01-六阶段` 与 `T0–T7` 里，哪些已经落地并有验收证据，哪些还没做、缺的是什么。结论只引用仓库里能复跑的命令与数字，不写「应该可以」。
 
@@ -8,13 +8,14 @@
 | --- | --- | --- |
 | T1 网表模型 | `src/engine/schematic/netlist.ts`：`SnapshotPart/SnapshotNet`、`snapshotOf`、`diffSnapshots`、`partitionDiff`（忽略网名，按二部图连通簇比电连接） | `node test/netlist-units.test.mjs` 10 条；`scripts/netlist-baseline.mjs` 生成夹具基线 |
 | T2 D_NFC 逐引脚对账 | `test/fixtures/kicad-10-d-nfc/`（原理图 3 页 + 网表基线）；`scripts/netlist-parity.mjs` 自带 s-expr 解析 | kicad-cli 导出的源图/重画图网表：两侧 33 网 / 123 引脚、分区等价（命令见 `docs/schematic-pipeline.md`） |
-| T3 唯一写入口 | `src/engine/schematic/emit.ts`（vendored 华秋 builder）；`redraw.ts` 归块与空 Value 兜底；工具 `ecad_sch_redraw` | 夹具 D_NFC：43 器件、跳过 1（J1 机械符号无 unit）、6 功能块、123 标签、`deterministic: true`、8 条判据全过；`node test/emit-units.test.mjs` 21 条、`redraw-units` 4 条、`sch-redraw-tool` 2 条 |
+| T3 唯一写入口 | `src/engine/schematic/emit.ts`（vendored 华秋 builder）；`redraw.ts` 归块与空 Value 兜底；工具 `ecad_sch_redraw` | 夹具 D_NFC：43 器件、跳过 1（J1 机械符号无 unit）、6 功能块、123 标签、`deterministic: true`、8 条判据全过；`node test/emit-units.test.mjs` 21 条、`redraw-units` 4 条、`sch-redraw-tool` 2 条。S262 复跑：网表引脚归属差异 0 条、网络无增删、分区等价；器件侧只剩 `sheet` 路径（单页重画必然）与跳过的 J1 |
 | T6 一致性闸门 | `src/engine/schematic/gate.ts`（03 脚本 8 条判据，扫文本时跳过 `lib_symbols`）；接进 `ecad_sch_check` 的 findings 与 errors | `node test/gate-units.test.mjs` 15 条；夹具单页图纸如实报 `hierarchy-sheets 1`、`text-blocks 0` |
 | 符号定位 | `symbol-map.ts`（参考子集 → 官方 `<Lib>.kicad_sym`，按 `(symbol "Name"` 带右引号匹配）与 `symbol-library.ts`（层次图内嵌符号抽取） | `symbol-map-units` 10 条、`symbol-library-units` 8 条 |
 | 分页 / 根图纸 | `pages.ts`：`planPages`、`buildRootSheet`、`isPowerNet` | `pages-units` 9 条 |
 | T7 可行性审计 | `docs/pcb-detach-audit.md`：四处硬依赖（构建总线、运行时、读 circuit.json、封装名归一化）、P1–P4 四阶段 | 逐文件行号证据 |
 | T7 P2 实验 | `src/engine/ecad/pcb/board-plan.ts`、`scripts/pcbnew-build.py`、`scripts/pcb-from-netlist.mjs` | D_NFC：43/43 落位（库 37 + 旧板内嵌 6）、33 网、126 焊盘赋网、0 跳过；`node test/board-plan-units.test.mjs` 6 条；`kicad-cli pcb drc` 与 `pcb render` 可打开。见 `docs/pcb-from-netlist.md` |
 | T4/T5 在线内核 | `docs/hqsch-probe.md` | 判定**只能静态实现**：DSH 插件集无 dsh-hqsch、HQSCH 未运行、9800/9876/9878 无监听 |
+| T7 P3/P4 | `design.ts` 的 `choosePcbSource`/`netlistAcceptance`、`runtime.ts`（不再代装） | 默认 auto：有图走网表、失败或缺件回退；旧路缺运行时提前给结论。`netlist-board-units` 8 条、`runtime-units` 2 条、`autobuild-source-units` 2 条 |
 
 ## P3 的四个进门条件：四条已满足（S256）
 
