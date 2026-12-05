@@ -20,6 +20,7 @@ import { readLayout } from "./pcb/layout-check.js";
 import { readRouting } from "./pcb/routing.js";
 import { readReference } from "./pcb/reference.js";
 import { buildBoardFromSchematic, fillZones } from "./pcb/netlist-board.js";
+import { ecadRuntimeDir, runtimeReady } from "./runtime.js";
 import { countCopperLayers, druFloorForLayers, ensureDesignRules } from "./pcb/rules.js";
 import type { EcadToolchain } from "./toolchain.js";
 import type { EcadWorkspace } from "./tsci.js";
@@ -212,6 +213,17 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
   }
   // builtFromNetlist 为 false 时走旧路；显式 netlist 的失败已在上面 return。
   if (!builtFromNetlist) {
+    // 旧路要的运行时本插件已不再代装（S262）：缺它时先给结论，不去跑一次注定失败的构建。
+    if (!runtimeReady(join(workspace.circuitDir)) && !runtimeReady(ecadRuntimeDir())) {
+      record("构建", false, "旧路运行时缺失（P4 起不再代装）", started);
+      return {
+        ok: false,
+        error: "网表建板不可用，且本机没有 tscircuit 运行时（P4 起插件不再代装）。"
+          + "可以：① 修好网表路（检查 kicad-cli / pcbnew / 封装库）；② 在 " + workspace.circuitDir
+          + " 下 `npm install tscircuit` 后重试旧路。",
+        steps, kicadDir: "", pcbFile: "", schematicFile: "", notes,
+      };
+    }
     // tscircuit 只在旧路加载：网表建板的工程不该为一个不用的后端付启动成本（S258）。
     const { runTsciBuild } = await import("./tsci.js");
     const built = await runTsciBuild({

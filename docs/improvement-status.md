@@ -32,5 +32,6 @@ P2 第一版的板是「摆好 + 赋网 + 板框」，93 unconnected、35 cleara
 ## 还缺什么
 
 - **P3 默认切换**：已切（S261）——未设置 `DSH_ECAD_PCB_SOURCE` 时按 auto：有原理图走网表，网表建板失败或出现跳过件时自动回退 tscircuit 并记 note；显式 `netlist` 的失败仍报错，不悄悄换路。布局损失已由 S260 解决（43 件位置 worst 0.0000 mm、板框一致、分区 43/29/122 等价）。回滚开关：`DSH_ECAD_PCB_SOURCE=tscircuit`。唯一未取证的是插件运行时里的整套 `ecad_design`（本会话 `spawnSync` 恒 `EPERM`），因此状态是「代码与手工链已验、运行时待观察」。
-- **P4**：已做两步（S258、S259）——`design.ts` 把 `tsci.js` 改成旧路动态导入，走网表路时整个 tscircuit 后端不加载；`autobuild.ts` 的「依赖没装」拦截也收窄成只看 tscircuit 模式。两处都有守卫测试，后者读编译产物断言「先问来源、再问依赖」。真正的删除（`tsci.ts`/`runtime.ts`/`autobuild.ts` 调用与 `circuit.json` 读取）仍要等插件运行时里的整套构建验证；清单见 `docs/tscircuit-audit.md` 第 5 节。
+- **P4 拔依赖**：已做（S258、S259、S262）——`design.ts` 把 `tsci.js` 改成旧路动态导入（走网表路时后端不加载）；`autobuild.ts` 的依赖拦截只看 tscircuit 模式；`runtime.ts` 删除 `npm install` 段，插件不再代装 730 MB 依赖，旧路缺运行时时 `design.ts` 直接给结论而不是跑一次注定失败的构建。三条都有守卫测试。
+- **P4 未做：`circuit.json` 消费面**。BOM、放置、布线/电源树、网表对账、面板、库名还原、立创编号、导入差异共 8 个下游仍以 `circuit.json` 为事实源（清单与行号在 `docs/tscircuit-audit.md` 第 3c/4 节）。替换它们需要一份等价自产网表（`source_component`/`pcb_component`/net 名），不是删几行能完的事；因此在「不再安装、不再默认构建 tscircuit」之后停手，而不是把可用的 BOM/面板一起弄坏。
 - **第 4 条对账**：已做（S256）——`scripts/pcb-partition.mjs` 比的是真板（旧 `D_NFC.kicad_pcb` vs 网表建出的板），43 件 / 29 网 / 122 焊盘完全等价。注意它比的是**分区**不是布局，布线质量另算。

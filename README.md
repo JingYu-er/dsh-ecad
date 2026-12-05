@@ -164,8 +164,9 @@ dsh plugin --profile desktop add dsh-ecad
 | 环境变量 | 默认 | 作用 |
 | --- | --- | --- |
 | `DSH_ECAD_HOME` | `~/.dsh-ecad` | 用户级目录：运行时、手册与价格缓存、封装缓存、证据 |
-| `DSH_ECAD_ECAD_RUNTIME` | `<DSH_ECAD_HOME>/ecad-runtime` | 共享运行时（tscircuit）位置，全机一份 |
-| `DSH_ECAD_ECAD_AUTO_INSTALL` | `ask` | `auto` 首次构建时自动装运行时；`off` 不装 |
+| `DSH_ECAD_PCB_SOURCE` | `auto` | 建板来源：`auto` 有原理图走网表、失败或缺件回退 tscircuit；`netlist` 强制网表；`tscircuit` 回滚旧路 |
+| `DSH_ECAD_ECAD_RUNTIME` | `<DSH_ECAD_HOME>/ecad-runtime` | 旧路（tscircuit）共享运行时位置，全机一份；P4 起插件不代装 |
+| `DSH_ECAD_ECAD_AUTO_INSTALL` | `ask` | P4 起不再触发安装，仅保留解析（旧配置不报错） |
 | `DSH_ECAD_OFFLINE` | — | `1` 时禁止联网（搜索、查价、手册、立创封装） |
 | `DSH_ECAD_FOOTPRINTS` | — | 覆盖封装缓存目录 |
 | `KICAD_PYTHON` / `DSH_KICAD_PYTHON` | KiCad 自带 python | `pcbnew` 与 IPC 脚本解释器 |

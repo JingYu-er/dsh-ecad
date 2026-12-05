@@ -142,6 +142,8 @@
 
 ## 4. 最小删除清单
 
+> 执行状态（S262）：`runtime.ts` 的依赖安装段与 `RUNTIME_PACKAGES` 已删、`design.ts` 缺运行时时提前返回、`AUTO_INSTALL` 失效；`tsci.ts` 的 CLI 定位与 `schematic-edits` 重放**保留**（旧路仍可自带运行时使用），`autobuild` 的监听收窄与 `circuit.json` 8 个消费者**未动**。
+
 分组口径：**阶段 0** = 先拔掉 tscircuit 的构建入口与运行时依赖（不改变现有产物形态）；**T7** = 改成自己写 `.kicad_sch` 后，随旧链路一起失效的后处理与下游兜底。
 
 ### 阶段 0（拔依赖）

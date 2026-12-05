@@ -136,8 +136,9 @@ The `conversation.view` tab "硬件台" (Hardware console) sits next to the firm
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `DSH_ECAD_HOME` | `~/.dsh-ecad` | user-level dir: runtime, datasheet and price caches, footprint cache, evidence |
-| `DSH_ECAD_ECAD_RUNTIME` | `<DSH_ECAD_HOME>/ecad-runtime` | shared tscircuit runtime |
-| `DSH_ECAD_ECAD_AUTO_INSTALL` | `ask` | `auto` installs the runtime on first build |
+| `DSH_ECAD_PCB_SOURCE` | `auto` | board source: `auto` uses the netlist when a schematic exists (falls back to tscircuit); `netlist` forces it; `tscircuit` is the rollback switch |
+| `DSH_ECAD_ECAD_RUNTIME` | `<DSH_ECAD_HOME>/ecad-runtime` | legacy tscircuit runtime; the plugin no longer installs it |
+| `DSH_ECAD_ECAD_AUTO_INSTALL` | `ask` | no longer triggers an install (parsed for compatibility) |
 | `DSH_ECAD_OFFLINE` | — | `1` disables network access |
 | `DSH_ECAD_FOOTPRINTS` | — | override the footprint cache directory |
 | `KICAD_PYTHON`, `DSH_KICAD_PYTHON` | bundled KiCad python | interpreter for `pcbnew` and IPC scripts |
