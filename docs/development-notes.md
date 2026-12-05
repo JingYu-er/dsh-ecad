@@ -1,3 +1,13 @@
+### 二百七十四、TOTAL 514 而不是 375：套件登记表漏了 20 个引擎测试（S281）
+
+判断：给 `netlist-board-units` 加了一条 source 用例后，全量只从 375 变成 376，而这条用例所在的文件本身是 +1——说明整轮根本没跑它。查 `test/run-units.mjs` 的 `suites` 只有 36 项，磁盘上有 56 个 `*.test.mjs`：原理图引擎那一整块（`emit` / `gate` / `netlist` / `pages` / `redraw` / `symbol-*` / `vendor-builder` / `board-plan` / `pcb-place-source` …）从来没进过汇总，也就从没进过 CI。
+
+改法：先把这 20 个套件都以「没有 KiCad 的环境」跑一遍（`env -u KICAD_CLI -u KICAD_SYMBOL_DIR -u ECAD_SYMBOL_SUBSET`，144 条全过，确认它们不依赖本机安装），再逐块登记进 `suites`。顺手修 `parseCounts`：`autobuild-source-units` 的结尾是 `pass 2 / fail 0`（与既有 inline 正则的数字顺序相反），解析不到用例数会把整轮判成 `EXIT=1`——补一条反向正则。
+
+证据：`node test/run-units.mjs` → **TOTAL pass=514 fail=0**（375 → 514）；新登记的 20 个套件逐条通过数见该轮日志；`npm run build` exit 0。
+
+教训：**汇总数字只说明「登记过的套件」都过了，不说明「存在的测试」都跑过。** 判断测试覆盖要看磁盘清单与 `suites` 的差集；TOTAL 涨得比预期少一格，就是有东西没被执行——这比一条红更隐蔽。
+
 ### 二百七十三、出图用例自带符号夹具：CI 不该按本机 KiCad 找符号（S281）
 
 判断：S280 的三个新测试在本地全绿、CI 上 `source-pipeline-units` 却 2 条失败（其余 366 通过）。本地有 KiCad、CI 没有——这不是代码错，是**用例把开发机的安装当成了世界**。

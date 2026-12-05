@@ -131,7 +131,9 @@ export function netlistAcceptance(input: {
  */
 export function designRequiresRuntime(workspace: EcadWorkspace): boolean {
   if (findSourceSchematic(workspace) !== "") return false;
-  return findSourceFile(workspace.root) === null;
+  // 手写模型按工程根查：workspace.root 是 hardware/，而标准位置 hardware/schematic/ 已经是它的子目录，
+  // 再拿 root 当项目目录会漏掉整层（S280 实测：source 在 hardware/schematic 时仍被判成需要 tscircuit）。
+  return findSourceFile(workspace.projectDir) === null;
 }
 
 export function choosePcbSource(
@@ -141,9 +143,12 @@ export function choosePcbSource(
 ): "netlist" | "tscircuit" {
   const mode = (envValue ?? "").trim().toLowerCase();
   if (mode === "netlist" || mode === "tscircuit") return mode;
-  if (mode === "auto") return findSourceSchematic(workspace, explicit) === "" ? "tscircuit" : "netlist";
-  // 未设置/未知都按 auto：有原理图就走网表，失败或没有原理图再回退 tscircuit（S261）。
-  return findSourceSchematic(workspace, explicit) === "" ? "tscircuit" : "netlist";
+  // 手写模型还没有 .kicad_sch，但建板时流水线会先出图再走同一条网表路，所以它也算「有图这一侧」；
+  // 不这样判，auto 会把它当旧路，逼人为了跑一次设计先装 tscircuit 运行时（S280）。
+  const hasSource = findSourceFile(workspace.projectDir) !== null;
+  if (mode === "auto") return findSourceSchematic(workspace, explicit) === "" && !hasSource ? "tscircuit" : "netlist";
+  // 未设置/未知都按 auto：有原理图或手写模型就走网表，失败或都没有再回退 tscircuit（S261 / S280）。
+  return findSourceSchematic(workspace, explicit) === "" && !hasSource ? "tscircuit" : "netlist";
 }
 export async function runEcadDesign(request: DesignRequest): Promise<DesignResult> {
   const { subprocess, toolchain, workspace } = request;
@@ -187,9 +192,9 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
       // 没有 .kicad_sch 但有手写模型（source.project.json）时先出图（S280）：
       // 出图、闸门、端点对账都在流水线里做完，这里只把产物交给同一条网表建板路，
       // 后面几步因此不用区分「图是手画的还是刚生成的」。
-      if (findSourceFile(workspace.root) !== null) {
+      if (findSourceFile(workspace.projectDir) !== null) {
         const emitStep = Date.now();
-        const emitted = await runSourcePipeline({ projectDir: workspace.root, outDir: workspace.kicadDir });
+        const emitted = await runSourcePipeline({ projectDir: workspace.projectDir, outDir: workspace.kicadDir });
         notes.push(...emitted.warnings);
         record(
           "构建",

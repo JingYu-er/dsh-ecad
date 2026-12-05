@@ -94,6 +94,8 @@ ecad_sch_emit   projectDir=<工程> outDir=<目录>     # 写盘，附验收与�
 ecad_design     projectDir=<工程>                   # 没有 .kicad_sch 但有模型时会自动先出图，再建板
 ```
 
+自动构建与旧工具的口径：有 `source.project.json`（工程根、`hardware/` 或 `hardware/schematic` 任一处）就算「有图这一侧」，回合末自动构建与 `ecad_design` 都直接走 Web 端这条流水线，不会再要求 tscircuit 运行时；脏判定也认这三个位置，模型比产物新才会跑。`ecad_build` 只构建 tscircuit 源码，source 模式会直接指到 `ecad_sch_emit` / `ecad_design`，不会先让你装 730 MB 运行时。
+
 端点对账口径：只看**两端以上**的网络（写出器只画这些），源里 `noConnect` 的单端网络不参与；比对的是「源声明的端点集合」与「kicad-cli 导出的网表端点集合」，两边都要一条不差，否则 `parity.ok=false` 并点名前 6 个差异端点。
 
 ## 三个坑（实测踩到，先记住）

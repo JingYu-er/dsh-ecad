@@ -119,6 +119,20 @@ test("脏判定：没有产物算脏，源码更新算脏，产物更新算干�
   }
 });
 
+test("脏判定：手写模型放在 hardware/schematic 也算电路源码（S280）", () => {
+  const { dir, cleanup } = tempRoot("dsh-dirty-source-");
+  try {
+    const workspace = fakeWorkspace(dir);
+    mkdirSync(join(workspace.root, "schematic"), { recursive: true });
+    writeFileSync(join(workspace.root, "schematic", "source.project.json"), "{}\n");
+    const report = circuitDirty(workspace);
+    assert.equal(report.dirty, true);
+    assert.equal(report.reason, "还没有可用产物");
+  } finally {
+    cleanup();
+  }
+});
+
 test("自动构建决策：干净不跑、同回合不跑、间隔不足不跑", () => {
   const dirty = { dirty: true, reason: "源码比产物新", sourceMtime: 10, productMtime: 5 };
   const clean = { dirty: false, reason: "产物已是最新", sourceMtime: 5, productMtime: 10 };

@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { choosePcbSource, netlistAcceptance } from "../lib/engine/ecad/design.js";
+import { choosePcbSource, designRequiresRuntime, netlistAcceptance } from "../lib/engine/ecad/design.js";
 import { buildBoardFromSchematic, exportSchematicNetlist, fillZones } from "../lib/engine/ecad/pcb/netlist-board.js";
 import { planEcadWorkspace } from "../lib/engine/ecad/tsci.js";
 
@@ -78,6 +78,23 @@ test("来源选择：有原理图默认网表，没有回退 tscircuit，netlist
     mkdirSync(join(workspace.root, "schematic"), { recursive: true });
     writeFileSync(join(workspace.root, "schematic", "root.kicad_sch"), "(kicad_sch)\n");
     assert.equal(choosePcbSource(workspace, "auto"), "netlist");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+test("来源选择：只有手写模型也算有图，auto 不走旧路（S280）", () => {
+  const dir = scratch();
+  try {
+    const workspace = planEcadWorkspace(dir, "");
+    mkdirSync(join(workspace.root, "schematic"), { recursive: true });
+    writeFileSync(join(workspace.root, "schematic", "source.project.json"), '{ "projectName": "x", "parts": [], "nets": [] }\n');
+    // 还没有 .kicad_sch：设计时由 source 流水线先出图再走同一条网表路，所以这里必须判成 netlist。
+    assert.equal(choosePcbSource(workspace, undefined), "netlist");
+    assert.equal(choosePcbSource(workspace, "auto"), "netlist");
+    // 显式 tscircuit 仍然优先：有人要旧路就给他旧路。
+    assert.equal(choosePcbSource(workspace, "tscircuit"), "tscircuit");
+    // 建板前不再要求 tscircuit 运行时：否则 ecad_design 会在这一步早退（S280）。
+    assert.equal(designRequiresRuntime(workspace), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

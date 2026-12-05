@@ -55,8 +55,17 @@ const suites = [
   "client-render-units.test.mjs",
   "datasheet-units.test.mjs",
   "ecad-autobuild-units.test.mjs",
+  "autobuild-source-units.test.mjs",
+  "runtime-units.test.mjs",
   "ecad-units.test.mjs",
+  "bom-units.test.mjs",
+  "netgate-schematic-units.test.mjs",
+  "web-api-source-units.test.mjs",
+  "ipc-script-units.test.mjs",
+  "diagram-layout-units.test.mjs",
   "pcb-source-units.test.mjs",
+  "board-plan-units.test.mjs",
+  "pcb-place-source-units.test.mjs",
   "deliver-units.test.mjs",
   "layers-units.test.mjs",
   "bus-units.test.mjs",
@@ -82,6 +91,17 @@ const suites = [
   "schema-subset-units.test.mjs",
   "tool-contract-units.test.mjs",
   "schematic-units.test.mjs",
+  "netlist-units.test.mjs",
+  "netlist-board-units.test.mjs",
+  "gate-units.test.mjs",
+  "emit-units.test.mjs",
+  "emit-pages-units.test.mjs",
+  "pages-units.test.mjs",
+  "redraw-units.test.mjs",
+  "sch-redraw-tool.test.mjs",
+  "symbol-map-units.test.mjs",
+  "symbol-library-units.test.mjs",
+  "vendor-builder-units.test.mjs",
   "source-emit-units.test.mjs",
   "source-pipeline-units.test.mjs",
   "session-context-units.test.mjs",
@@ -99,6 +119,10 @@ function parseCounts(out) {
   if (testsLine !== null) return { pass: Number(testsLine[1]), fail: Number(testsLine[2]), fmt: "custom" };
   const inline = /(\d+)\s+pass\s*\/\s*(\d+)\s+fail/u.exec(out);
   if (inline !== null) return { pass: Number(inline[1]), fail: Number(inline[2]), fmt: "inline" };
+  // 自写套件里有 "pass 2 / fail 0" 这种顺序反过来的结尾（autobuild-source-units）：
+  // 只认前一种写法会让它「退出码 0 却统计不到」，整轮被判失败（S281 补登时暴露）。
+  const inlineRev = /pass\s+(\d+)\s*\/\s*fail\s+(\d+)/u.exec(out);
+  if (inlineRev !== null) return { pass: Number(inlineRev[1]), fail: Number(inlineRev[2]), fmt: "inline" };
   return null;
 }
 

@@ -96,7 +96,8 @@ function newestMtime(path: string, accept: (name: string) => boolean, depth = 0)
 }
 
 const isSourceFile = (name: string): boolean =>
-  name.endsWith(".circuit.tsx") || name.endsWith(".circuit.ts") || name.endsWith(".kicad_mod") || name.endsWith(".kicad_sym");
+  name.endsWith(".circuit.tsx") || name.endsWith(".circuit.ts") || name.endsWith(".kicad_mod") || name.endsWith(".kicad_sym")
+  || name.endsWith("source.project.json") || name.endsWith("schematic.source.json") || name.endsWith("source.json");
 
 const isProductFile = (name: string): boolean => name.endsWith(".kicad_pcb") || name.endsWith(".kicad_sch");
 
@@ -112,6 +113,9 @@ export function circuitDirty(workspace: EcadWorkspace): DirtyReport {
   const sourceMtime = Math.max(
     newestMtime(workspace.circuitDir, isSourceFile),
     newestMtime(workspace.libsDir, isSourceFile),
+    // 手写模型可能放在工程根、hardware/ 或 hardware/schematic（source.ts 的三个查找位）。
+    // 只扫 circuit/ 与 libs/ 会让 source 模式的回合末构建永远判「没有电路源码」（S280）。
+    newestMtime(workspace.projectDir, isSourceFile, 2),
   );
   const productMtime = newestMtime(workspace.kicadDir, isProductFile);
   if (productMtime === 0) {

@@ -25,6 +25,7 @@
 | 工具契约与规则落位（S278） | `tools/ecad.ts` 补 `points`/`unconnected`；`tools/pcb.ts` 补 netgate 的 `hand`、8 处 `output.render` 改两参数、autoroute 规则目录改成板子所在目录并补兄弟 `.kicad_pro` | `node test/run-units.mjs` 356 条全绿；snake-console 实测 krt `openNets=0`，DRC 494→57（0 unconnected） |
 | source 直出原理图（S280） | `src/engine/schematic/source.ts`（模型 + 22 条自检 + `sourceToEmitModel`）、`source-pipeline.ts`（gate + 端点对账）、`ecad/pcb/source-board.ts`（模型 → 摆放输入）、`tools/sch-emit.ts`（`ecad_sch_emit`）、`design.ts` 的 source 前置分支与 `designRequiresRuntime`、`ecad_init` 的 source 口径 | `node test/run-units.mjs` 375 条全绿；新增 `source-emit-units` 7 / `source-pipeline-units` 3 / `pcb-source-units` 9；夹具 5 器件 6 网出图后 kicad-cli 网表端点集合与源完全相等；CLI 重跑逐字节一致 |
 | 出图用例自带符号夹具（S281） | `test/fixtures/symbols/` 自带 `Device.kicad_sym`（R/C）与 `Connector_Generic.kicad_sym`（Conn_01x04），`source-pipeline-units` 把 `KICAD_SYMBOL_DIR` 指过去、`ECAD_SYMBOL_SUBSET` 指空 | `env -u KICAD_SYMBOL_DIR -u ECAD_SYMBOL_SUBSET node test/source-pipeline-units.test.mjs` 3 条全过（模拟无 KiCad 的 CI）；全量 375 条仍全绿 |
+| 测试登记表补齐（S281） | `test/run-units.mjs` 的 `suites` 补登 20 个原理图引擎套件（原先 36/56），`parseCounts` 支持 `pass N / fail M` 反向格式 | `node test/run-units.mjs` → **TOTAL pass=514 fail=0**（原 375 只是登记过的部分）；20 个套件在无 KiCad 环境下逐条跑过 |
 | 事件流认新前缀（S277） | `tool-events.ts` 的 `TOOL_EVENT_PREFIXES`（`ecad_` 与 `stm32_`） | `node test/event-bus-units.test.mjs` 16 条 |
 | IPC `no handler` 文案按实测改写（S277） | `ipc-script.ts` 的 `no_board()`：板子开着也报同一句 → 写清「这一版不提供」，不写推断 | `node test/ipc-script-units.test.mjs` 3 条（多一条断言） |
 
