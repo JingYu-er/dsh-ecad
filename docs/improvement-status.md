@@ -24,13 +24,13 @@ P2 第一版的板是「摆好 + 赋网 + 板框」，93 unconnected、35 cleara
 | --- | --- | --- |
 | 1. 放置考虑封装外形 | 已满足 | `pcbnew-build.py --repack`：copper_edge 30→0、silk_overlap 3→0；shorting 8→4，且源板本身 7 条（t5/t6 封装内部重叠），剩余是封装几何而非摆放 |
 | 2. 接上 KRT 布线 | 已满足 | 重排板 `routed 25` 网、`vias 170`、`open 0`、`open_nets []`，107.4 s |
-| 3. 子进程环境端到端 | 手工链已跑通 | 本会话 node `spawnSync` 恒 `EPERM`，所以用 KiCad python 手工执行了同样的命令；插件运行时没有这层限制 |
+| 3. 子进程环境端到端 | 已接进入口（S255） | `design.ts` 新增 `DSH_ECAD_PCB_SOURCE=netlist` 分支：找图 → 导网表 → 建板 → KRT → 填铜；`node test/netlist-board-units.test.mjs` 4 条覆盖参数与解析。本会话 node `spawnSync` 恒 `EPERM`，真链路仍以手工命令为证 |
 | 4. 与 tscircuit 产物分区等价 | 未做 | 需要一次真实 design 流水线对照（引脚分区对账），不是脚本能替代的 |
 
 还有一步不是条件但必须补：布线器只画 zone 边界不填铜，kicad-cli 会因此报 7 unconnected。新增 `scripts/pcbnew-fill.py` 补填铜后为 0；剩下的 1219 条是没写 `.kicad_dru` 的口径差，而设计流水线本来在布线前写规则（`design.ts:117`）。
 
 ## 还缺什么
 
-- **P3 集成**：目前 `runEcadDesign` 仍然无条件走 `runTsciBuild`（`design.ts:93`）。要切默认，需要新增「从 `hardware/schematic/*.kicad_sch` 出发」的构建分支：kicad-cli 导出网表 → `pcbnew-build.py --repack` → KRT → `pcbnew-fill.py`，并保留 `DSH_ECAD_TSCI=1` 走旧路。这段编排是纯代码，但本会话无法端到端验证（node 子进程被沙箱挡住），只能靠单元测试加手工链证据。
+- **P3 默认切换**：分支已就位（S255），但默认仍是 tscircuit。切默认还差第 4 条对账，以及一次在插件运行时里的整套 `ecad_design` 跑通——本会话被 `EPERM` 挡住，只有手工链证据。
 - **P4**：P3 绿之后连续若干次构建稳定，再删 `tsci.ts`/`runtime.ts`/`autobuild.ts` 的调用与 `circuit.json` 读取；删除清单见 `docs/tscircuit-audit.md` 第 5 节。
 - **第 4 条对账**：D_NFC 的网表分区已经等价（T2），但那是原理图 vs 原理图；tscircuit 产物 vs 网表建板的板级对账还没做。

@@ -1,0 +1,163 @@
+/**
+ * netlist-board 的单元测试（S255）：网表建板这条链路的参数拼装与结果解析。
+ *
+ * 不起真进程：用假的 subprocess 记录 argv、按剧本写产物。真链路（kicad-cli → pcbnew）
+ * 由 scripts/pcb-from-netlist.mjs 与 docs/pcb-from-netlist.md 覆盖，这里只保证
+ * 「设计流水线调用它时，命令和返回值不会错」。
+ */
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { buildBoardFromSchematic, exportSchematicNetlist, fillZones } from "../lib/engine/ecad/pcb/netlist-board.js";
+
+const FIXTURE = new URL("./fixtures/kicad-10-d-nfc/pcb-netlist.net", import.meta.url);
+
+function fakeSubprocess(script) {
+  const calls = [];
+  return {
+    calls,
+    spawn(spec) {
+      calls.push(spec);
+      const text = script(spec, calls.length - 1);
+      return {
+        done: Promise.resolve({ exitCode: text.exitCode ?? 0, signal: null }),
+        collected: {
+          stdout: { readFrom: () => ({ text: text.stdout ?? "" }) },
+          stderr: { readFrom: () => ({ text: text.stderr ?? "" }) },
+        },
+      };
+    },
+  };
+}
+
+function toolchain() {
+  return {
+    root: "C:/KiCad",
+    kicadCli: "C:/KiCad/bin/kicad-cli.exe",
+    python: "C:/KiCad/bin/python.exe",
+    footprintDir: "C:/KiCad/share/footprints",
+    symbolDir: "C:/KiCad/share/symbols",
+    model3dDir: "C:/KiCad/share/3dmodels",
+    bun: "bun",
+    env: { PATH: "C:/KiCad/bin" },
+    notes: [],
+  };
+}
+
+function scratch() {
+  return mkdtempSync(join(tmpdir(), "dsh-netlist-board-"));
+}
+
+test("导网表：按 kicad-cli 的参数顺序，输出缺失时报错", async () => {
+  const dir = scratch();
+  try {
+    const outNet = join(dir, "board.net");
+    const fake = fakeSubprocess(() => ({ stdout: "ok" }));
+    const missing = await exportSchematicNetlist({
+      subprocess: fake, toolchain: toolchain(), schematicFile: join(dir, "board.kicad_sch"), outNet,
+    });
+    assert.equal(missing.ok, false);
+    assert.match(missing.error, /没有生成网表/);
+    assert.deepEqual(fake.calls[0].argv, [
+      "C:/KiCad/bin/kicad-cli.exe", "sch", "export", "netlist", "-o", outNet, join(dir, "board.kicad_sch"),
+    ]);
+    assert.equal(fake.calls[0].cwd, dir);
+
+    const fake2 = fakeSubprocess(() => ({ exitCode: 1, stdout: "", stderr: "boom" }));
+    writeFileSync(join(dir, "x.net"), "(nets)\n");
+    const failed = await exportSchematicNetlist({
+      subprocess: fake2, toolchain: toolchain(), schematicFile: join(dir, "board.kicad_sch"), outNet: join(dir, "x.net"),
+    });
+    assert.equal(failed.ok, false);
+    assert.match(failed.error, /退出码 1/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("建板：kicad-cli 写网表、pcbnew 写板与 PCB_REPORT，结果按报告解析", async () => {
+  const dir = scratch();
+  try {
+    const pcbFile = join(dir, "board.kicad_pcb");
+    writeFileSync(join(dir, "board.kicad_sch"), "(kicad_sch)\n");
+    const netlistText = readFileSync(FIXTURE, "utf8");
+    const fake = fakeSubprocess((spec) => {
+      if (spec.argv[1] === "sch") {
+        writeFileSync(spec.argv[5], netlistText, "utf8");
+        return {};
+      }
+      writeFileSync(spec.argv[3], "(kicad_pcb)\n", "utf8");
+      return {
+        stdout: "PCB_REPORT " + JSON.stringify({
+          placed: 43, nets: 33, padsAssigned: 126,
+          skipped: [{ ref: "J1", reason: "no footprint" }],
+          board: { widthMm: 99.285, heightMm: 112.206 },
+        }) + "\n",
+      };
+    });
+    const report = await buildBoardFromSchematic({
+      subprocess: fake, toolchain: toolchain(),
+      schematicFile: join(dir, "board.kicad_sch"),
+      outPcb: pcbFile,
+      embeddedBoards: [join(dir, "old.kicad_pcb")],
+    });
+    assert.equal(report.ok, true, report.error);
+    assert.equal(report.placed, 43);
+    assert.equal(report.nets, 33);
+    assert.equal(report.padsAssigned, 126);
+    assert.deepEqual(report.skipped, ["J1：no footprint"]);
+    assert.deepEqual(report.board, { widthMm: 99.285, heightMm: 112.206 });
+    assert.equal(report.netlistFile, pcbFile + ".net");
+    assert.equal(report.planFile, pcbFile + ".plan.json");
+
+    const build = fake.calls[1];
+    assert.equal(build.argv[0], "C:/KiCad/bin/python.exe");
+    assert.equal(build.argv[1].endsWith("pcbnew-build.py"), true);
+    assert.equal(build.argv[2], report.planFile);
+    assert.equal(build.argv[3], pcbFile);
+    assert.deepEqual(build.argv.slice(4, 6), ["--footprints", "C:/KiCad/share/footprints"]);
+    assert.equal(build.argv[6], "--repack");
+    // 不存在的旧板不该传给 pcbnew：它在 pcbnew 里表现为「加载失败」，不如不传。
+    assert.deepEqual(build.argv.slice(7), []);
+    assert.equal(fake.calls[0].exitCode ?? 0, 0);
+    const plan = JSON.parse(readFileSync(report.planFile, "utf8"));
+    assert.ok(plan.components.length > 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("建板：pcbnew 起不来时给出原因，不返回半成品", async () => {
+  const dir = scratch();
+  try {
+    const pcbFile = join(dir, "board.kicad_pcb");
+    writeFileSync(join(dir, "board.kicad_sch"), "(kicad_sch)\n");
+    const netlistText = readFileSync(FIXTURE, "utf8");
+    const fake = fakeSubprocess((spec) => {
+      if (spec.argv[1] === "sch") { writeFileSync(spec.argv[5], netlistText, "utf8"); return {}; }
+      return { exitCode: 2, stderr: "Traceback: boom" };
+    });
+    const report = await buildBoardFromSchematic({
+      subprocess: fake, toolchain: toolchain(), schematicFile: join(dir, "board.kicad_sch"), outPcb: pcbFile,
+    });
+    assert.equal(report.ok, false);
+    assert.match(report.error, /退出码 2/);
+    assert.match(report.error, /Traceback/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("填铜：只传板文件，失败时把 stderr 末行带出来", async () => {
+  const dir = scratch();
+  try {
+    const pcbFile = join(dir, "board.kicad_pcb");
+    writeFileSync(pcbFile, "(kicad_pcb)\n");
+    const ok = fakeSubprocess(() => ({ stdout: "FILLED\n" }));
+    assert.deepEqual(await fillZones({ subprocess: ok, python: "C:/KiCad/bin/python.exe", pcbFile }), { ok: true, error: "" });
+    assert.equal(ok.calls[0].argv[1].endsWith("pcbnew-fill.py"), true);
+    assert.deepEqual(ok.calls[0].argv.slice(2), [pcbFile]);
+
+    const bad = fakeSubprocess(() => ({ exitCode: 1, stderr: "line one\nzone fill failed" }));
+    const failed = await fillZones({ subprocess: bad, python: "C:/KiCad/bin/python.exe", pcbFile });
+    assert.equal(failed.ok, false);
+    assert.match(failed.error, /zone fill failed/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

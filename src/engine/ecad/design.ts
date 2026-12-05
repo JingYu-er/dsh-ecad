@@ -6,8 +6,8 @@
  * 失败也继续往下走（只读检查与导出不依赖上一步的「全部成功」）。
  */
 
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import type { SubprocessService } from "../../types.js";
 import { exportFabrication } from "./fabrication.js";
 import { exportStep, runDrc, runErc } from "./checks.js";
@@ -19,6 +19,7 @@ import { assignNetIds, krtRoot, krtStatus, quoteLayerNames, runKrtAutoroute, run
 import { readLayout } from "./pcb/layout-check.js";
 import { readRouting } from "./pcb/routing.js";
 import { readReference } from "./pcb/reference.js";
+import { buildBoardFromSchematic, fillZones } from "./pcb/netlist-board.js";
 import { countCopperLayers, druFloorForLayers, ensureDesignRules } from "./pcb/rules.js";
 import type { EcadToolchain } from "./toolchain.js";
 import { runTsciBuild, type EcadWorkspace } from "./tsci.js";
@@ -50,6 +51,8 @@ export interface DesignRequest {
   readonly artifacts?: boolean;
   /** 构建前先放元件、构建后布线（S146）：默认关，开了才动板子。 */
   readonly pcb?: boolean;
+  /** 网表建板时的原理图；缺省按 hardware/schematic → hardware 根找最新的 .kicad_sch（S255）。 */
+  readonly schematicFile?: string;
   readonly signal?: AbortSignal;
 }
 
@@ -63,6 +66,37 @@ function schOf(kicadDir: string): string {
   return name === undefined ? "" : join(kicadDir, name);
 }
 
+/**
+ * 网表建板的原理图来源（S255）：显式参数 → hardware/schematic → hardware 根 → 上次构建目录。
+ * 取 mtime 最新的一份：层次图里子页通常更早生成，根图才是要作为入口的那张。
+ */
+function findSourceSchematic(workspace: EcadWorkspace, explicit?: string): string {
+  if (explicit !== undefined && explicit !== "" && existsSync(explicit)) return explicit;
+  const roots = [join(workspace.root, "hardware", "schematic"), join(workspace.root, "hardware"), workspace.kicadDir];
+  for (const root of roots) {
+    if (!existsSync(root)) continue;
+    const files = readdirSync(root).filter((name) => name.endsWith(".kicad_sch"));
+    if (files.length === 0) continue;
+    files.sort((left, right) => statSync(join(root, right)).mtimeMs - statSync(join(root, left)).mtimeMs);
+    return join(root, files[0] as string);
+  }
+  return "";
+}
+
+/** 旧板兜底来源：hardware 根与上次构建目录里的板子（排除刚生成的这块）。 */
+function embeddedCandidates(workspace: EcadWorkspace, keep: string): string[] {
+  const found: string[] = [];
+  for (const dir of [join(workspace.root, "hardware"), workspace.kicadDir]) {
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      if (!name.endsWith(".kicad_pcb")) continue;
+      const file = join(dir, name);
+      if (file !== keep && !found.includes(file)) found.push(file);
+    }
+  }
+  return found;
+}
+
 export async function runEcadDesign(request: DesignRequest): Promise<DesignResult> {
   const { subprocess, toolchain, workspace } = request;
   const steps: DesignStep[] = [];
@@ -73,7 +107,9 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
 
   // 1. 预检封装：同坐标焊盘会让布线器放弃整板，先看清再决定要不要降级。
   let started = Date.now();
-  const entries = readdirSync(workspace.circuitDir).filter((name) => name.endsWith(".circuit.tsx"));
+  const entries = existsSync(workspace.circuitDir)
+    ? readdirSync(workspace.circuitDir).filter((name) => name.endsWith(".circuit.tsx"))
+    : [];
   const entry = request.entry === undefined || request.entry === "" ? (entries[0] ?? "") : request.entry;
   const tsxFile = entry === "" ? "" : join(workspace.circuitDir, entry);
   const precheck = tsxFile === ""
@@ -88,24 +124,62 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
     started,
   );
 
-  // 2. 构建：内部已包含封装名归一化、立创封装固化、设计规则落盘。
+  // 2. 构建：默认走 tscircuit；`DSH_ECAD_PCB_SOURCE=netlist` 时改从原理图直接建板（S255）。
+  // 两条路都归一到「kicadDir 里同时有 .kicad_sch 与 .kicad_pcb」，后面几步只认这两个文件。
   started = Date.now();
-  const built = await runTsciBuild({
-    subprocess,
-    toolchain,
-    workspace,
-    ...(entry === "" ? {} : { entry }),
-    ...(precheck.blockers.length > 0 ? { routingDisabled: true } : {}),
-    signal: request.signal,
-  });
-  notes.push(...built.notes);
-  record("构建", built.ok, built.ok ? "KiCad 工程已生成（" + String(Math.round(built.durationMs / 1000)) + " s）" : built.error, started);
-  const kicadDir = built.kicadProjectDir;
-  if (!built.ok || kicadDir === "") {
-    return { ok: false, error: built.error, steps, kicadDir: "", pcbFile: "", schematicFile: "", notes };
+  let kicadDir = "";
+  let pcbFile = "";
+  let schematicFile = "";
+  if ((process.env["DSH_ECAD_PCB_SOURCE"] ?? "").trim() === "netlist") {
+    const source = findSourceSchematic(workspace, request.schematicFile);
+    if (source === "") {
+      record("构建", false, "找不到原理图：先用 ecad_sch_redraw 生成，或把 .kicad_sch 放进 hardware/", started);
+      return { ok: false, error: "找不到原理图", steps, kicadDir: "", pcbFile: "", schematicFile: "", notes };
+    }
+    kicadDir = workspace.kicadDir;
+    mkdirSync(kicadDir, { recursive: true });
+    schematicFile = join(kicadDir, basename(source));
+    if (source !== schematicFile) copyFileSync(source, schematicFile);
+    pcbFile = schematicFile.replace(/\.kicad_sch$/u, ".kicad_pcb");
+    const made = await buildBoardFromSchematic({
+      subprocess,
+      toolchain,
+      schematicFile,
+      outPcb: pcbFile,
+      embeddedBoards: embeddedCandidates(workspace, pcbFile),
+      ...(request.signal === undefined ? {} : { signal: request.signal }),
+    });
+    notes.push(...made.notes);
+    record(
+      "构建",
+      made.ok,
+      made.ok
+        ? "网表建板（" + String(made.placed) + " 件 / " + String(made.nets) + " 网 / " + String(made.seconds) + " s"
+          + (made.skipped.length === 0 ? "）" : "，跳过 " + String(made.skipped.length) + "）")
+        : made.error,
+      started,
+    );
+    if (!made.ok) {
+      return { ok: false, error: made.error, steps, kicadDir: "", pcbFile: "", schematicFile: "", notes };
+    }
+  } else {
+    const built = await runTsciBuild({
+      subprocess,
+      toolchain,
+      workspace,
+      ...(entry === "" ? {} : { entry }),
+      ...(precheck.blockers.length > 0 ? { routingDisabled: true } : {}),
+      signal: request.signal,
+    });
+    notes.push(...built.notes);
+    record("构建", built.ok, built.ok ? "KiCad 工程已生成（" + String(Math.round(built.durationMs / 1000)) + " s）" : built.error, started);
+    kicadDir = built.kicadProjectDir;
+    if (!built.ok || kicadDir === "") {
+      return { ok: false, error: built.error, steps, kicadDir: "", pcbFile: "", schematicFile: "", notes };
+    }
+    pcbFile = pcbOf(kicadDir);
+    schematicFile = schOf(kicadDir);
   }
-  const pcbFile = pcbOf(kicadDir);
-  const schematicFile = schOf(kicadDir);
   // 工艺档按铜层数取（S149）：布线器、DRC 规则、可制造性判据共用同一档，
   // 否则线按 0.1 布、规则按 0.2 判，整板都会报间距不足。
   const copperLayers = countCopperLayers(kicadDir);
@@ -210,6 +284,15 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
       // 再抬一次，DRC 才是按工艺下限判的（S149）。
       const again = ensureDesignRules(kicadDir, rules.floor);
       if (again.changed.length > 0) notes.push("布线器重写了网络类，已按同一档再次对齐：" + again.changed.join("、"));
+      // 布线器的平面步骤只画 zone 边界、不填铜；不补这一步，kicad-cli 会把 GND 焊盘判成未连接（S254）。
+      const filled = await fillZones({
+        subprocess,
+        python: toolchain.python,
+        pcbFile,
+        ...(request.signal === undefined ? {} : { signal: request.signal }),
+      });
+      if (filled.ok) notes.push("已重铺铜：" + pcbFile);
+      else notes.push("重铺铜失败：" + filled.error);
     }
   }
 

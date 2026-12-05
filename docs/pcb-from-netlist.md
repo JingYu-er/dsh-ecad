@@ -93,6 +93,24 @@ P2 的第一版把 plan 坐标直接落到板上：按位号前缀分行，对 3
 
 结论：去掉 tscircuit 后，「43/43 落位 → 0 open → 0 unconnected」这条链路在本机可复现。剩下的不是能力问题，是默认值问题——见 `docs/improvement-status.md` 的 P3 进门条件。
 
+## 接进设计流水线（S255）
+
+上面几节是脚本级证据。S255 把它接进了真实入口：`runEcadDesign` 现在有两条构建路，默认不变，开关是环境变量。
+
+```
+# 默认：tscircuit 生成原理图与 PCB（旧路）
+# 网表建板：从 hardware/schematic/*.kicad_sch 出发
+DSH_ECAD_PCB_SOURCE=netlist
+```
+
+走网表路时，`design.ts` 做四件事，之后的所有步骤（DRC、ERC、布线、对账、导出）两条路共用：
+
+1. `findSourceSchematic`：显式 `schematicFile` → `hardware/schematic` → `hardware` 根 → 上次构建目录，按 mtime 取最新的一张 `.kicad_sch`（层次图只认根图）。
+2. 拷进 `workspace.kicadDir`，`pcbFile` 由同名 `.kicad_pcb` 推出——后续步骤只认这两个文件名，不需要知道板子是谁生成的。
+3. `buildBoardFromSchematic`：kicad-cli 导 `.net` → `planBoard` → 写 `.plan.json` → `pcbnew-build.py --repack`；`hardware` 下已有的旧板自动作为 `--embedded` 兜底（库缺封装时按位号克隆）。
+4. KRT 布线与 `pcbnew-fill.py` 填铜；布线后那一步是新的，理由见上一节。
+
+参数拼装与结果解析由 `node test/netlist-board-units.test.mjs` 4 条覆盖（假 subprocess 记录 argv、按剧本写产物）。本会话里 node 的 `spawnSync` 恒 `EPERM`，所以真链路的证据仍是手工命令（见文末）。
 ## 已知限制
 
 1. **未布线**：只到「摆放 + 网络 + 板框」。93 个未连接项就是这么来的，后续人工布线或接布线引擎。

@@ -1,3 +1,16 @@
+### 二百五十四、开关先落地，默认后切：P3 集成不是「换个函数」（S255）
+
+判断/取证：S254 证明了「网表 → 建板 → 布线 → 填铜」这条链能得到 0 open、0 unconnected，但它仍然是三个手工脚本。真实入口 `runEcadDesign` 只认 `runTsciBuild`（`src/engine/ecad/design.ts:93`），所以对使用者来说这条路等于不存在。P3 要做的不是再写一遍链，而是让它和旧路**共享后处理**：DRC、ERC、布线、对账、导出都只认 `kicadDir` 里的 `.kicad_sch` 与 `.kicad_pcb`，只要两条路都归一到这两个文件名，后面的代码一行都不用改。
+
+改法：新增 `src/engine/ecad/pcb/netlist-board.ts`（导网表 + `planBoard` + `pcbnew-build.py --repack` + `fillZones`），`design.ts` 增加 `DSH_ECAD_PCB_SOURCE=netlist` 分支。找图的顺序是显式参数 → `hardware/schematic` → `hardware` 根 → 上次构建目录，按 mtime 取最新（层次图的子页通常更早生成，根图才是入口）。旧板自动作为 `--embedded`：`hardware` 下已有的 `.kicad_pcb` 不依赖 `fp-lib-table`，换机器也能克隆自定义封装。填铜放在布线之后、DRC 之前——KRT 只画 zone 边界，不填铜时布线器报 0 open，kicad-cli 仍会算 7 条 unconnected（S254 的教训）。
+
+三个只有跑起来才会遇到的细节：
+
+1. **`ops_edit_file` 的多行 oldText 在这份 1,000+ 行文件上匹配不到，单行能匹配**。`file` 报 `CRLF, LF line terminators`：文件是 CRLF，而我先前几次插入用的是 LF，同一文件里现在两种换行并存。多行锚点必须按 `\r\n` 拼；单行锚点不受影响。整次编辑是原子的，任一 hunk 不匹配就什么都不改（`EDIT_CONFLICT`、`effectState` 为 none），所以先 `dryRun` 逐条隔离比反复试整组快。
+2. **`readdirSync(workspace.circuitDir)` 在网表路下会抛**。这条路上没有 tscircuit 工程目录，预检必须先 `existsSync`。同理，`pcbOf`/`schOf` 只在旧路用得上。
+3. **`expectedRevision` 不是「上次 stat 的 sha256」就一定能用**。我在同一次 program 里先读 revision、后面再改另一批文件时，早先缓存的 revision 已过期（`REVISION_CONFLICT`）。改文件前在同一个 program 里重新 `ops_stat`，不要跨 program 复用 revision。
+
+测试 `test/netlist-board-units.test.mjs` 4 条：导网表的 argv 顺序与「报告成功但文件没生成」的判定；建板用假 subprocess 写夹具网表、校验 `PCB_REPORT` 的字段解析与 `--repack`/`--footprints`/`--embedded` 的拼装（不存在的旧板不传）；pcbnew 非零退出时错误里带 stderr 末行；填铜只传板文件。全量 45 套件 pass。
 ### 二百五十三、能复制的就不依赖，但要先证明拷走不会坏（S249）
 
 判断/取证：路线 A 要用华秋的 `@huaqiu/dsh-tool-kicad-schematic-gen` 的 `./builder` 生成原理图。原先打算运行时 import 已安装的插件包，用户要求直接复制进本仓库（"不需要重复造轮子"）。许可先落实：GitHub 仓库 `Huaqiu-Electronics/dsh-pcb-eda` 是 public，API 报 `license.spdx_id = "MIT"`，仓库根 `LICENSE` 全文是 MIT（Copyright (c) 2026 深圳华秋智联股份有限公司）；npm 上 0.7.32 的元数据也写 `"license": "MIT"`。**本机安装的 0.6.20 副本的 `package.json` 没有 license 字段、目录里也没有 LICENSE 文件**——是打包遗漏，不是另一个许可，这点要说清楚，否则"无 LICENSE 的商业插件代码"这个误判会一直传下去。
