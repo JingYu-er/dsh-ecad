@@ -69,6 +69,13 @@ test("来源选择：默认 tscircuit，netlist 强制，auto 看有没有原理
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+
+test("P4 前置：tscircuit 只在旧路动态加载，网表路不引入", () => {
+  const text = readFileSync(new URL("../lib/engine/ecad/design.js", import.meta.url), "utf8");
+  assert.equal(/from "\.\/tsci\.js"/u.test(text), false, "design.js 不应静态 import tsci.js");
+  assert.match(text, /await import\("\.\/tsci\.js"\)/u);
+});
+
 test("导网表：按 kicad-cli 的参数顺序，输出缺失时报错", async () => {
   const dir = scratch();
   try {

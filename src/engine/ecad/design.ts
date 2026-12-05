@@ -22,7 +22,7 @@ import { readReference } from "./pcb/reference.js";
 import { buildBoardFromSchematic, fillZones } from "./pcb/netlist-board.js";
 import { countCopperLayers, druFloorForLayers, ensureDesignRules } from "./pcb/rules.js";
 import type { EcadToolchain } from "./toolchain.js";
-import { runTsciBuild, type EcadWorkspace } from "./tsci.js";
+import type { EcadWorkspace } from "./tsci.js";
 
 export interface DesignStep {
   readonly step: string;
@@ -178,6 +178,8 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
       return { ok: false, error: made.error, steps, kicadDir: "", pcbFile: "", schematicFile: "", notes };
     }
   } else {
+    // tscircuit 只在旧路加载：网表建板的工程不该为一个不用的后端付启动成本（S258）。
+    const { runTsciBuild } = await import("./tsci.js");
     const built = await runTsciBuild({
       subprocess,
       toolchain,

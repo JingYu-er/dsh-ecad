@@ -1,3 +1,10 @@
+### 二百五十六、P4 的第一步不是删代码，是让它不用被加载（S258）
+
+判断/取证：P4 计划删掉 `tsci.ts`/`runtime.ts`/`autobuild.ts` 的调用与 `circuit.json` 读取，但删之前要先回答「不删能不能不付它的成本」。`design.ts` 原先在文件顶部 `import { runTsciBuild }`，ESM 的静态导入意味着**即使走网表路，整个 tscircuit 后端也会被解析与执行**——包括它模块顶部的路径探测与类型依赖。
+
+改法：改为 `import type { EcadWorkspace }`（编译后完全擦除），旧路分支里 `const { runTsciBuild } = await import("./tsci.js")`。网表路从此不加载 tscircuit。守卫测试直接读编译产物：`design.js` 里不得出现 `from "./tsci.js"`，必须出现 `await import("./tsci.js")`——比读源码可靠，因为它验的是真正会被 Node 执行的字节。
+
+教训：把「删依赖」拆成「先不加载、再删接口」，每一步都能被单测证明，比一次性删文件安全得多。真删除仍要等插件运行时里的整套构建验证（本会话 `spawnSync` 恒 `EPERM`）。
 ### 二百五十五、条件四不是再跑一遍链，是换一个口径比（S256）
 
 判断/取证：P3 的第 4 条「与 tscircuit 产物分区等价」一直挂着，因为我一直想「再跑一次真实 design 流水线对照」。但 tscircuit 的产物本来就在盘上：`../hardware/D_NFC.kicad_pcb` 就是它生成的板子。缺的不是一次构建，而是一个不依赖网名的比较口径。
