@@ -11,7 +11,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { choosePcbSource } from "../lib/engine/ecad/design.js";
+import { choosePcbSource, netlistAcceptance } from "../lib/engine/ecad/design.js";
 import { buildBoardFromSchematic, exportSchematicNetlist, fillZones } from "../lib/engine/ecad/pcb/netlist-board.js";
 
 const FIXTURE = new URL("./fixtures/kicad-10-d-nfc/pcb-netlist.net", import.meta.url);
@@ -53,7 +53,7 @@ function scratch() {
 }
 
 
-test("来源选择：默认 tscircuit，netlist 强制，auto 看有没有原理图", () => {
+test("来源选择：有原理图默认网表，没有回退 tscircuit，netlist 强制", () => {
   const dir = scratch();
   try {
     const workspace = { root: dir, kicadDir: join(dir, "hardware", "kicad"), circuitDir: join(dir, "hardware", "circuit") };
@@ -66,7 +66,19 @@ test("来源选择：默认 tscircuit，netlist 强制，auto 看有没有原理
     writeFileSync(join(dir, "hardware", "D_NFC.kicad_sch"), "(kicad_sch)\n");
     assert.equal(choosePcbSource(workspace, "auto"), "netlist");
     assert.equal(choosePcbSource(workspace, "tscircuit"), "tscircuit");
+    // 未设置按 auto：有原理图就该走网表，不再是「默认 tscircuit」（S261）。
+    assert.equal(choosePcbSource(workspace, undefined), "netlist");
+    assert.equal(choosePcbSource(workspace, "unknown-value"), "netlist");
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+
+test("回退策略：显式 netlist 的失败要报错，auto 宁可回退也不交付缺件板", () => {
+  assert.equal(netlistAcceptance({ explicit: true, ok: false, skipped: 0 }), "reject");
+  assert.equal(netlistAcceptance({ explicit: false, ok: false, skipped: 0 }), "fallback");
+  assert.equal(netlistAcceptance({ explicit: false, ok: true, skipped: 2 }), "fallback");
+  assert.equal(netlistAcceptance({ explicit: true, ok: true, skipped: 2 }), "accept");
+  assert.equal(netlistAcceptance({ explicit: false, ok: true, skipped: 0 }), "accept");
 });
 
 
