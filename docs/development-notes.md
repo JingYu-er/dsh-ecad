@@ -1,6 +1,28 @@
+### 二百六十九、工具名统一走 `ecad_` 前缀（S276）
+
+判断：55 个工具里 43 个还叫 `stm32_*`，而固件侧的 `stm32_build` / `stm32_flash` 是另一个插件的工具。同一个会话里两套名字混在一起，人和模型都得靠记忆分辨「这个名字归哪个插件」。仓库早就是 dsh-ecad（原理图 / PCB / 器件 / 制造），名字该跟上。
+
+改法：写一次性 codemod 按**精确全名**替换（长名先换，避免 `stm32_pcb_route` 吃掉 `stm32_pcb_autoroute` 这类包含关系），跳过 `lib/`、`dist/`、`node_modules`——`lib/` 是构建产物，重跑 `npm run build` 就有了，手改反而容易和 src 走散。`stm32_ecad_*` 顺手折成 `ecad_*`（原来就是双前缀，改成 `ecad_build` 这类更短的名）。范围：src / client / docs / scripts / test / README，38 个文件 400 处。
+
+顺带发现：改名会撞上「按前缀判断」的隐式约定。`tool-events.ts` 的 `instrumentContext` 默认 `include = name.startsWith("stm32_")`，改名后事件流一条都收不到，面板空白——这种依赖不会出现在任何工具名清单里，改完必须搜前缀判断、事件过滤、正则剥离（client 里 `replace(/^stm32_/, "")` 三处）。
+
+教训：**改名是全文替换能做完的一半，另一半是找「用名字做判断」的地方。** 清单对了不代表运行时对了；`startsWith` / 正则 / 集合过滤都要单独过一遍。
+
+证据：`node test/run-units.mjs` → TOTAL pass=356 fail=0；`npm run build` exit 0；`src` 里已无 `_TOOL = "stm32_`；schema-subset 与 tool-contract 改名后仍全绿（README 与注册集合双向一致）。
+
+### 二百七十、`no handler` 的文案按实测写，不写推断（S277）
+
+判断：S274 把 `GetOpenDocuments` 的 `no handler` 解释成「KiCad 在跑，但没有 PCB 编辑器在服务它」，并写进了面向用户的失败信息。实测推翻了它：板子已由 `pcbnew` 打开、`%APPDATA%\kicad\10.0\kicad_common.json` 里 `api.enable_server = true`，仍报同一句；用 KiCad 自带的 `python.exe` 直接调 `kipy` 也一样（`KiCad().get_version()` → `10.0.7 (10.0.7-16-g9394981f2e)`）。所以在这台机器上，这一版**实际不提供**该命令。
+
+改法：`no_board()` 的文案只留三样——版本、服务端原话、可执行替代（先 `open:true`，仍失败改用文件级 `ecad_pcb_3d` / `ecad_check` / `ecad_pcb_render`），并明写「实测板子开着也报，不是板子没开」。测试加一条断言锁住这句，防止下次又被改回推断。
+
+教训：错误文案里的因果推断是会被相信的。上一轮我用 MR 与文档证明「PCB 编辑器提供这条命令」，这一步是真的；但「所以你失败了就是没开编辑器」是叠加在上面的推断——两个事实之间还差一次实测。**文档能证明能力存在，证明不了它在你的 build 上可达。**
+
+证据：`node test/ipc-script-units.test.mjs` 3/3（多一条断言锁住「板子开着也报」）；`node test/run-units.mjs` 356 通过 0 失败；`npx tsc -p tsconfig.json` 干净；导出的脚本 `python -m py_compile` 通过。
+
 ### 二百六十八、工具数不写魔法数字，让 README 当唯一清单（S275）
 
-判断：`test/schema-subset-units.test.mjs` 里有一句 `assert.equal(tools.length, 54, "…与 README 不一致")`。加第 55 个工具时没人改它，干净 clone 上这条直接红：`expected: 54, actual: 55`。它还顺带暴露两件事：① `README.md` 工具表漏了 `stm32_pcb_ortho` 与 `stm32_pcb_widen`（缺的不止新加的那一个）；② 这处数字改动曾被 git 的 stat 缓存掩盖——工作区是 55、HEAD 是 54、两版长度相同，`git status` 与 `git diff` 都当作没改过，只有 `git hash-object` 与 `git ls-files -s` 对不上。
+判断：`test/schema-subset-units.test.mjs` 里有一句 `assert.equal(tools.length, 54, "…与 README 不一致")`。加第 55 个工具时没人改它，干净 clone 上这条直接红：`expected: 54, actual: 55`。它还顺带暴露两件事：① `README.md` 工具表漏了 `ecad_pcb_ortho` 与 `ecad_pcb_widen`（缺的不止新加的那一个）；② 这处数字改动曾被 git 的 stat 缓存掩盖——工作区是 55、HEAD 是 54、两版长度相同，`git status` 与 `git diff` 都当作没改过，只有 `git hash-object` 与 `git ls-files -s` 对不上。
 
 改法：断言改成双向比对——从 `README.md` 抽出所有反引号里的 `stm32_*` / `ecad_*` 名字，与注册到的工具集合互校：注册了但 README 没写、README 写了但没注册，两种都红。README 于是成为唯一清单，加工具必须同时写表。缺的两行补上，中英双份各补。
 
@@ -10,9 +32,9 @@
 
 ### 二百六十六、IPC 的第一句失败信息，要带版本（S272）
 
-判断：`stm32_pcb_ipc` 在这里只回一句 `ApiError: … no handler available for request of type kiapi.common.commands.GetOpenDocuments`。翻 kipy 才看清 `get_board()` 内部就是 `get_open_documents()`，所以这句话既可能是「没开 PCB 编辑器」，也可能是「这版 KiCad 没注册这条命令」（同一份 build 上 `GetDocumentModifiedState` 也缺 handler）。两者下一步完全不同，而原来的失败信息里没有版本，分不出来。
+判断：`ecad_pcb_ipc` 在这里只回一句 `ApiError: … no handler available for request of type kiapi.common.commands.GetOpenDocuments`。翻 kipy 才看清 `get_board()` 内部就是 `get_open_documents()`，所以这句话既可能是「没开 PCB 编辑器」，也可能是「这版 KiCad 没注册这条命令」（同一份 build 上 `GetDocumentModifiedState` 也缺 handler）。两者下一步完全不同，而原来的失败信息里没有版本，分不出来。
 
-改法：脚本先 `kicad_version()` 再取板；取板失败交给新的 `no_board()` 分类——`connect`/`refused` 仍是「连不上 IPC」，`no handler` 单独归一类，写成「KiCad IPC 可达（版本 X），但取不到可操作的 PCB 文档」，并给出替代路径（`stm32_pcb_3d` / `stm32_ecad_check` / `stm32_pcb_render`）。脚本对外的「stdout 一行 JSON」契约不变，TS 侧不用改。
+改法：脚本先 `kicad_version()` 再取板；取板失败交给新的 `no_board()` 分类——`connect`/`refused` 仍是「连不上 IPC」，`no handler` 单独归一类，写成「KiCad IPC 可达（版本 X），但取不到可操作的 PCB 文档」，并给出替代路径（`ecad_pcb_3d` / `ecad_check` / `ecad_pcb_render`）。脚本对外的「stdout 一行 JSON」契约不变，TS 侧不用改。
 
 教训：客户端拿到的错误串是服务端的原话，别直接往上透传——先分开「能连上但拿不到东西」与「连不上」，再谈原因；版本号要在一开始取，否则它总出现在你走不到的那一段。
 
@@ -45,7 +67,7 @@
 
 ### 二百六十四、对账的基准是原理图，不是 circuit.json（S267）
 
-判断：`stm32_netgate` 一直只比两头——原理图导出的网表与 `.kicad_pcb` 的焊盘网络；它对 `circuit.json` 其实零依赖。误导人的是缺图时的错误文案：老话让人「tscircuit 的板子去看 circuit.json」，可 `circuit.json` 只是 tscircuit 的中间产物，既不能当对账基准，也和默认的网表建板无关。真正缺的是「数据来源」没有被写出来：同一个 `state`，基准是生成图纸还是手绘层，读的人分不清。BOM 那条线同理——`brief.ts` 只认 `circuit.json`，网表建板的工程明明有 `.kicad_sch`，摘要里却永远没有元件数。
+判断：`ecad_netgate` 一直只比两头——原理图导出的网表与 `.kicad_pcb` 的焊盘网络；它对 `circuit.json` 其实零依赖。误导人的是缺图时的错误文案：老话让人「tscircuit 的板子去看 circuit.json」，可 `circuit.json` 只是 tscircuit 的中间产物，既不能当对账基准，也和默认的网表建板无关。真正缺的是「数据来源」没有被写出来：同一个 `state`，基准是生成图纸还是手绘层，读的人分不清。BOM 那条线同理——`brief.ts` 只认 `circuit.json`，网表建板的工程明明有 `.kicad_sch`，摘要里却永远没有元件数。
 
 改法：`netgate.ts` 加 `NetGateSource = "schematic" | "hand" | "none"` 与 `NetGateReport.dataSource`；`checkNetGate` 在板子旁没有图纸时先试 `drawSheetPath(projectDir)`，有手绘层就用手绘层当基准（`dataSource="hand"`，并注明手绘层差异检查跳过），没有才报错。`notes[0]` 与 `netGateSummary` 各分支统一写「来源：原理图网表 <文件>（直接解析 .kicad_sch，不读 circuit.json）」或「手绘层网表 …」。错误文案改成「把图纸放到 <pcb 所在目录>，或在 hardware/schematic 留一份手绘层；circuit.json 的网表只能走 ecad_sch_check」。BOM 侧给 `bom.ts` 加 `buildBomFromSchematicFile(schematicFile)` 与 `buildBomFromSchematic(roots)`：读图、滤 dnp、直接复用 `buildBomFromParts`，分组只有一份实现；`brief.ts` 在 `circuit.json` 缺失时按「板子旁 → 上一级 → hardware/schematic」找图折摘要，`BriefFacts.bom.source` 把来源带进 `factsBlock`（「；来源：原理图 X.kicad_sch」），并在 notes 里说明图纸没有立创编号、价格列留空。`fabrication.ts` 的 `bom.csv` 同样先 `circuit.json`、再原理图，说明行带上来源。
 
@@ -55,7 +77,7 @@
 
 ### 二百六十三、摆放的事实源不是一个文件名，是一份中间结构（S267）
 
-判断：`stm32_pcb_place` 一直直接读 `circuit.json`——`readCircuitNetlist` 出元件与网络，`planPlacement` 按板框算坐标，再调 pcbnew 搬件。默认建板在 S261 切到「原理图导网表」之后，它成了流水线里唯一还要求 tscircuit 产物的环节：只有 `.kicad_sch` 的工程能建板，摆放却报「还没有 circuit.json」。
+判断：`ecad_pcb_place` 一直直接读 `circuit.json`——`readCircuitNetlist` 出元件与网络，`planPlacement` 按板框算坐标，再调 pcbnew 搬件。默认建板在 S261 切到「原理图导网表」之后，它成了流水线里唯一还要求 tscircuit 产物的环节：只有 `.kicad_sch` 的工程能建板，摆放却报「还没有 circuit.json」。
 
 改法：照 S265 给 BOM 的做法抽一层 `pcb/place-source.ts`，把两种输入折成同一个 `PlacePlan`（位号 / 坐标 / 角度 / 类别 / 封装 / 值 + 板框 + 未落位 + notes）。网表路直接复用 `board-plan` 的 `parseKicadNetlist` / `planBoard`，不为原理图另写摆放算法；旧路把 `readCircuitNetlist` + `planPlacement` 与「平移到板框原点」搬进来，pcb.ts 只取文本、决定来源、把结果交给写板脚本。于是换源是一个 `if`：有 `circuit.json` 走旧路，否则找根原理图 → `exportSchematicNetlist` → `planBoard`；两边都没有时返回一句人话，不静默生成空板。
 
@@ -85,7 +107,7 @@
 
 判断：S261 把建板默认切到网表之后，成本链出现一个自相矛盾——不跑 tscircuit 也能出图、出板、出 DRC，唯独 BOM 一上来就报「读不懂 circuit.json」。原因是 `bom.ts` 把「事实源」与「分组逻辑」焊在一个函数里：`buildBom(circuitJsonText)` 既解析 tscircuit 的数组，又顺手做分组。
 
-改法：抽 `buildBomFromParts(parts, sourceFile, sourceNote)` 作为唯一的分组实现，输入是「位号 / 值 / 封装 / 立创编号」四件套；`buildBom` 退化成「circuit.json → 四件套」（顺带用 `model_step_url` 把真库名取回来）。`stm32_bom` 在 `readBom` 失败时找原理图：`findRootSchematic` → `readSchematic` → 丢掉 DNP → 出 BOM，并把「BOM 来自原理图 xxx，立创编号不在图纸里、价格列留空」写成第一条备注。
+改法：抽 `buildBomFromParts(parts, sourceFile, sourceNote)` 作为唯一的分组实现，输入是「位号 / 值 / 封装 / 立创编号」四件套；`buildBom` 退化成「circuit.json → 四件套」（顺带用 `model_step_url` 把真库名取回来）。`ecad_bom` 在 `readBom` 失败时找原理图：`findRootSchematic` → `readSchematic` → 丢掉 DNP → 出 BOM，并把「BOM 来自原理图 xxx，立创编号不在图纸里、价格列留空」写成第一条备注。
 
 顺手修的正则：`MODEL_LIB` 里封装名写的是 `[^/.]+`，于是 `LQFP-48_7x7mm_P0.5mm` 这种带点的真名会被截到点前、整条匹配失败——封装列静默变空。改成 `[^/]+` 让贪婪回溯吃掉最后一个 `.step`。这个 bug 是写测试时用带点的封装才暴露的：真实工程里的封装名几乎都带点。
 
@@ -218,7 +240,7 @@
 2. **斜线占比几乎不动**（32.9% → 31.3%）：斜线的长度是几何决定的——起点终点本来就不在同一行同一列。要再降只能改「允许通道规划先横竖、45° 只用于拐角」的上层规划，不是把斜线步进加价能解决的。
 3. **代价是未连接略升**（59 → 62/66）：加价等于让引擎更愿意放弃难布的网。
 
-因此：两个参数作为 `stm32_pcb_autoroute` 的 `turnCost` / `directionPreferenceCost` 暴露出去（默认不动，仍是 1000/250）；要不要用 4000 由调用方按「宁可多两条未连接，也要少一半 S 形折」自己决定。这也回答了用户的第一条规则：它不在我们能改的那一层。
+因此：两个参数作为 `ecad_pcb_autoroute` 的 `turnCost` / `directionPreferenceCost` 暴露出去（默认不动，仍是 1000/250）；要不要用 4000 由调用方按「宁可多两条未连接，也要少一半 S 形折」自己决定。这也回答了用户的第一条规则：它不在我们能改的那一层。
 
 # 开发笔记（原 README）
 
@@ -230,7 +252,7 @@
 改法是三个必要条件：①同层同角度；②沿自身方向有重叠（重叠 ≥ 较短线长的 50%）；③相邻垂直间距 0.1–1.27 mm。成束还要 ≥3 根、网络数 ≥2、长度差不超过中位数的 40%（三根互不相干的线恰好平行挨得近，不算总线）。间距极差 > 0.15 mm 才报 `bus.uneven-spacing`。
 电源主干改成「按网络 + 层看宽度分布，主宽度取出现最多的一档，只数长于 1 mm 的细段」，`bus.trunk-narrower` 降为 info：拐角向焊盘收窄是正常画法，只有主干中间夹一段细的才是问题。
 数字：handheld 325 段 → 1 组（KEY 那组 135°，间距差 0.046 mm，不报）、1 条 45° 组间距差 0.749 mm 报警；人工四层板与 chain4 合成板各 0 组（说明这两块板的成组线本来就画得齐）；两块板都写 `bus.poured-nets`——有铺铜的网络不判主干宽度。
-接线：工具 `stm32_pcb_bus`（第 49 个）+ 路由 `/ecad/bus`（第 43 条）。测试 `test/bus-units.test.mjs` 3 条（等距不报 / 不等距报 / 同网不算总线 / 主干夹细段 / 有铺铜跳过）。
+接线：工具 `ecad_pcb_bus`（第 49 个）+ 路由 `/ecad/bus`（第 43 条）。测试 `test/bus-units.test.mjs` 3 条（等距不报 / 不等距报 / 同网不算总线 / 主干夹细段 / 有铺铜跳过）。
 教训：**判据要问「这算不算一组」，而不是「这两根像不像」**。相似性的门槛一旦只由角度和距离构成，GND 的拐弯就会被当成总线。
 
 ### 二百四十八、先把焊盘引出来一小截，再谈斜不斜（S245）
@@ -243,7 +265,7 @@
 
 - `planEscapes(text, { stubMm=0.8, widthMm=0.2, clearanceMm=0.2 })`：每个有网络的 SMD 焊盘，沿长轴（跟着封装旋转）从焊盘外侧起铺一段同网铜；短段两端与中点各查一次走线、过孔、焊盘，只要与其它网络靠得太近就不铺，并如实写原因。
 - `applyEscapes(text, plan)`：按板子的网络写法补 `(segment …)`——有顶层 `(net <id> "NAME")` 声明表就写编号（走线只认编号），只有内联名字（tscircuit 导出）才写名字式。
-- 工具 `stm32_pcb_escape`（第 54 个）、路由 `/ecad/escape`（第 47 条），默认只出计划，`apply` 才写盘并先留 `.bak`。
+- 工具 `ecad_pcb_escape`（第 54 个）、路由 `/ecad/escape`（第 47 条），默认只出计划，`apply` 才写盘并先留 `.bak`。
 
 handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是「没有网络」——U3 这种测试点，少数是「走线/焊盘太近」）。
 
@@ -260,7 +282,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 
 原因很具体：这个布线器把焊盘当终点自己找路径，**不会把我们预铺的短段当成"必须从这儿接下去"的起点**。于是短段变成白占地方的死铜——既挤占通道（clearance 涨），又在没被接上时成了 `track_dangling`。
 
-结论：**escape 层不并进 `stm32_pcb_autoroute` 与整链**。工具保留（plan/apply 都是显式的），但文档里写明它只是"把人的写法落成几何"的原料，真要生效得让布线器认这些短段为起点——那是改引擎输入契约，不是事后贴几何。真要压 `pad-exit`，只剩代价矩阵那条路（第 3 步）。
+结论：**escape 层不并进 `ecad_pcb_autoroute` 与整链**。工具保留（plan/apply 都是显式的），但文档里写明它只是"把人的写法落成几何"的原料，真要生效得让布线器认这些短段为起点——那是改引擎输入契约，不是事后贴几何。真要压 `pad-exit`，只剩代价矩阵那条路（第 3 步）。
 
 顺带两条可复用的教训：
 
@@ -280,7 +302,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 - **拐弯次数**：同网同层的两条线在顶点相接、方向不共线（>1°）就算一次。共线接续（布线器把一条线切成几段）不算。
 - **S 形折**：相邻两个拐点转向相反、中间那段又短于 2 mm。按定义它一定是「为了躲东西多拐的一下」。
 
-真机三轮（`stm32_pcb_routing`）：
+真机三轮（`ecad_pcb_routing`）：
 
 | 板子 | 走线 | 拐弯 | S 形 |
 | --- | --- | --- | --- |
@@ -305,7 +327,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 
 **为什么没做自动改写**：拿 chain4 真跑了一遍「全改」，斜线占比从 35.2% 降到 **23.5%**，但 DRC 从 **144 → 156**（新增 3 条未连接、4 条间距、2 条短路）。两轮加固（链内分支检查、候选之间互相避让）都没消掉——根因是**这里没有真正的布线**：段与段之间的连接点被换掉以后，路由器原本避开的铜皮、焊盘、其它网的拐点都不再由「布线」重新协商，只是几何上换了条路。
 
-**结论与边界**：这个能力以「报告」形态落地（工具 `stm32_pcb_ortho` 与 `/ecad/ortho`，只读），用来回答「这块板斜线多不多、哪几条其实能改成横竖」。真正的修法是在**布线代价模型**里给斜线加价，让路由器一开始就少走斜线；那是引擎内部的成本矩阵（`py_router` 的 A* 与 `KICAD_SMOOTH_ROUTE` 那层会把阶梯进一步拉成斜线），不是事后几何能补的。
+**结论与边界**：这个能力以「报告」形态落地（工具 `ecad_pcb_ortho` 与 `/ecad/ortho`，只读），用来回答「这块板斜线多不多、哪几条其实能改成横竖」。真正的修法是在**布线代价模型**里给斜线加价，让路由器一开始就少走斜线；那是引擎内部的成本矩阵（`py_router` 的 A* 与 `KICAD_SMOOTH_ROUTE` 那层会把阶梯进一步拉成斜线），不是事后几何能补的。
 
 **教训**：几何后处理能改「形态」，改不了「拓扑」；凡是牵动连接点的改动，都得让布线重新跑一遍才算数。
 ### 二百四十五、0.2 mm 档不是引擎做不到，是焊盘出口挤不下（S242）
@@ -319,7 +341,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 | chain4 05-filled（自有规则布） | 1161 | 1158 | 3 | 0 | 3（全在焊盘出口） |
 | handheld（旧引擎布） | 325 | 284 | 41 | 20 | 21（11 焊盘 + 10 铺铜） |
 
-**改动**：`src/engine/ecad/pcb/widen.ts` 的 `planWiden()` / `applyWiden()`，工具 `stm32_pcb_widen`（默认只出计划，`apply` 才写盘并留 `.bak`），路由 `/ecad/widen`。
+**改动**：`src/engine/ecad/pcb/widen.ts` 的 `planWiden()` / `applyWiden()`，工具 `ecad_pcb_widen`（默认只出计划，`apply` 才写盘并留 `.bak`），路由 `/ecad/widen`。
 
 **三轮才收干净**：
 
@@ -352,7 +374,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 **改动**：`src/engine/ecad/pcb/candidates.ts` 的 `compareCandidates(baselineFile, baselineText, candidates[])` 对每个候选算三组数：
 ① 真实几何改变（复用 `analyzeDiff` 的身份键，+N/-M 段、+X/-Y mm、过孔数）；
 ② 约束核验增减（复用 `analyzeRouting`/`analyzeBuses`/`analyzeReference`：缺口、锐角、直角、阶梯、斜拉、总线不等距）；
-③ 加权结论（缺口 ×4、锐角/阶梯/总线 ×2、斜拉 ×1、直角 ×0.5、新增段 ×0.02）与一份 Markdown 表格。工具 `stm32_pcb_candidates`（第 51 个）+ 路由 `/ecad/candidates`（第 45 条），记录写 `out/candidates/report.md`。
+③ 加权结论（缺口 ×4、锐角/阶梯/总线 ×2、斜拉 ×1、直角 ×0.5、新增段 ×0.02）与一份 Markdown 表格。工具 `ecad_pcb_candidates`（第 51 个）+ 路由 `/ecad/candidates`（第 45 条），记录写 `out/candidates/report.md`。
 
 **两个反向验证**（都被真数据逼出来）：①拿 `03-planes`（空板）当基线，任何真实布线都被判「更差」——空板只能回答「候选多了什么」，于是 `notes` 里明写这条，并在标题里标「没有走线」；②`04-routed → 05-filled` 几何 0 变化而缺口 0→58，那不是回归，是「原来判不了、现在判得了」——所以 **几何没变的候选一律记「持平（加权 0）」**，另加一条说明。
 
@@ -368,7 +390,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 
 **判据**：`silk.over-pad`（丝印线压到同侧焊盘，warning，最多列 12 条）、`silk.text-on-pad`（文字锚点落进焊盘，warning）、`silk.centered-ref`（位号文字离封装中心 <1 mm，info，聚合成一条）。三条都只看几何，不改板子。
 
-**数字**：工具 `stm32_pcb_silk`（第 50 个）+ 路由 `/ecad/silk`（第 44 条）；34 套件 / 343 pass；包体 860.1 KB / 191 文件 / 解包 3723.3 KB。
+**数字**：工具 `ecad_pcb_silk`（第 50 个）+ 路由 `/ecad/silk`（第 44 条）；34 套件 / 343 pass；包体 860.1 KB / 191 文件 / 解包 3723.3 KB。
 
 **教训**：判交用「焊盘真实外接矩形」，不要图省事用最大边做正方形——误差会把好板报成满屏告警，而告警一多就没人看了。
 
@@ -389,7 +411,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 ### 二百四十、把对比图放进一张能发出去的 HTML（S237）
 
 判断：叠图在 `out/diff` 下是一堆 SVG，要发给别人得带整个目录。改成一张 HTML，图内联、统计表在顶部、每层一列。
-取证/改动：`renderDiffHtml(report, { svgs, title })` 生成自包含报告（直角、细线、等宽小字标签，红=删除、绿=新增、图例 + 逐层统计表 + 结论列表），`stm32_pcb_diff` 回包新增 `htmlFile`，写到 `out/diff/report.html`。真机：chain4 的 `03-planes → 04-routed` 报告 134 KB，含 B.Cu +121 段 / F.Cu +1040 段。
+取证/改动：`renderDiffHtml(report, { svgs, title })` 生成自包含报告（直角、细线、等宽小字标签，红=删除、绿=新增、图例 + 逐层统计表 + 结论列表），`ecad_pcb_diff` 回包新增 `htmlFile`，写到 `out/diff/report.html`。真机：chain4 的 `03-planes → 04-routed` 报告 134 KB，含 B.Cu +121 段 / F.Cu +1040 段。
 坑：`.join(" / −")` 这类带 em dash 的字符串在 CRLF 文件里拼补丁时最容易被 shell 吃掉引号，改为写脚本文件再执行。
 教训：**能发出去的报告才是交付物**。叠图留在本地目录里，只能算中间产物。
 
@@ -399,7 +421,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 
 **取证**：拿真包试了三类坏法——清单里写自己的文件名（`bundle.zip`）、清单列了 `gerbers/b.drl` 而包里换成 `gerbers/zzz.gtl`、成员 0 字节。旧实现三种都不报：它只比「文件数 / 字节数」两个总数，成员名根本没人对。
 
-**改动**：`src/engine/ecad/deliver.ts` 增 `missingMembers` / `unlistedMembers` 两个字段与三条判据——`bundle.manifest-self`（清单含包自身文件名，error）、`bundle.manifest-missing-member`（清单有、包里无，error）、`bundle.manifest-unlisted`（包里有、清单无，warning）、`bundle.empty-member`（0 字节，warning）；清单成员行按「路径 + 空格 + 字节数」解析，元数据行（含冒号）跳过。工具 `stm32_ecad_verify` 的 schema/render 同步这两个字段。
+**改动**：`src/engine/ecad/deliver.ts` 增 `missingMembers` / `unlistedMembers` 两个字段与三条判据——`bundle.manifest-self`（清单含包自身文件名，error）、`bundle.manifest-missing-member`（清单有、包里无，error）、`bundle.manifest-unlisted`（包里有、清单无，warning）、`bundle.empty-member`（0 字节，warning）；清单成员行按「路径 + 空格 + 字节数」解析，元数据行（含冒号）跳过。工具 `ecad_verify` 的 schema/render 同步这两个字段。
 
 **数字**：32 套件 / 336 pass；包体 849.3 KB / 189 文件 / 解包 3674.9 KB。
 
@@ -407,11 +429,11 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 
 ### 二百三十七、供电要看「最窄那一段」和「几个孔」（S234）
 
-**判断**：外部技能文档 §7.1.2 要求粗供电按实际电流核三件事：填充后真实边界、按电流算的宽度、并联孔不许只按连通删。我们原来的 `stm32_power` 只按网络给一行「最窄段 / 需要宽度」，看不出是哪几段、也没算过孔。
+**判断**：外部技能文档 §7.1.2 要求粗供电按实际电流核三件事：填充后真实边界、按电流算的宽度、并联孔不许只按连通删。我们原来的 `ecad_power` 只按网络给一行「最窄段 / 需要宽度」，看不出是哪几段、也没算过孔。
 
 **取证**：真机上量了三块板——handheld 4 个电源网络里 GND 有铺铜（跳过宽度判据），VBAT_SW 有 10 段、VBUS 有 25 段细于 0.302 mm（1 A、1 oz、ΔT 10 ℃）；过孔 GND 19 个、V3V3 2 个、VBUS 3 个都够（Ø0.3 mm 孔壁 25 µm 每孔约 1.80 A）。人工四层板在给了 `/ADS1256/DVDD_3.3V 0.3 A` 之后细段 0、过孔 20/104 全够。
 
-**改动**：新建 `src/engine/ecad/pcb/power-spec.ts`（`analyzePower`、`viaCurrentA`），按 `(segment` 括号配平逐段读、按「声明表 ∪ 内联网络名」认网络（tscircuit 板没有顶层声明，只用声明表会得到 0 个网络）、有 `(filled_polygon)` 的网络不做线宽结论只写提示；过孔按孔壁截面 `π·d·t` 折 IPC-2221 载流。接进 `stm32_power`（不新增工具）与 `/ecad/power`，面板沿用原来的电源块。
+**改动**：新建 `src/engine/ecad/pcb/power-spec.ts`（`analyzePower`、`viaCurrentA`），按 `(segment` 括号配平逐段读、按「声明表 ∪ 内联网络名」认网络（tscircuit 板没有顶层声明，只用声明表会得到 0 个网络）、有 `(filled_polygon)` 的网络不做线宽结论只写提示；过孔按孔壁截面 `π·d·t` 折 IPC-2221 载流。接进 `ecad_power`（不新增工具）与 `/ecad/power`，面板沿用原来的电源块。
 
 **数字**：32 套件 / 335 pass；包体 848.4 KB / 189 文件 / 解包 3671.9 KB。
 
@@ -419,7 +441,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 
 ### 二百三十六、制造文件要能回答「几个槽、锡压没压孔」（S233）
 
-**判断**：外部技能文档 §8 要求交付前回读 Gerber/钻孔，重点是两件最容易被忽略的事——槽孔与圆孔分开数（槽孔板厂要单独报价与工艺确认）、锡膏开窗压到孔上（回流时锡会被抽走）。原来的 `stm32_pcb_gerber` 只数总数，两件都答不了。
+**判断**：外部技能文档 §8 要求交付前回读 Gerber/钻孔，重点是两件最容易被忽略的事——槽孔与圆孔分开数（槽孔板厂要单独报价与工艺确认）、锡膏开窗压到孔上（回流时锡会被抽走）。原来的 `ecad_pcb_gerber` 只数总数，两件都答不了。
 
 **取证**：KiCad 10 的 Excellon 有两种槽孔写法——`X..Y..G85X..Y..` 的两点一槽，以及 M15 落刀 / G01 走刀 / M16 抬刀的铣槽；只认前者会漏掉铣出来的槽。锡膏层用 `RoundRect` 宏光圈写圆角矩形，宏的 ADD 参数里带负号，原来的参数正则 `[\d.X]*` 把整条 ADD 判成不匹配，光圈退化成「不支持」，于是 8 处开窗既不画也不参与判孔。
 
@@ -445,7 +467,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 - 图是自绘的：删除的线画红（#c03a2b）、新增的线画绿（#1f7a3f）、未变的线可选画灰；画布按两块板的并集包围盒算，所以同原点同比例。
 - 每层写一张 `out/diff/<层名>.svg`，另写一张 `all.svg` 把各层叠在一起。
 
-**接线**：工具 `stm32_pcb_diff`（第 48 个，`beforeFile` 必填、`afterFile` 缺省取最近构建）、路由 `/ecad/diff`（第 41 条）。面板暂不加入口：改前改后对比是一次性核对动作，不适合常驻面板。
+**接线**：工具 `ecad_pcb_diff`（第 48 个，`beforeFile` 必填、`afterFile` 缺省取最近构建）、路由 `/ecad/diff`（第 41 条）。面板暂不加入口：改前改后对比是一次性核对动作，不适合常驻面板。
 
 **数字**：合成板用例（新增 1 段 / 删除 1 段 / 过孔 +1、方向写反记 0 改动、`addedMm` 5 / `removedMm` 4）通过；套件 32 / **330 pass**。
 
@@ -465,7 +487,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 
 **数字**：人工四层板 `05-filled.kicad_pcb` 1161 段、可判 368 段，跨出参考面 **58**、擦过缺口 43、走线贴边 75、过孔贴边 0；`handheld.kicad_pcb` 325 段、可判 125，跨出 **48**。In1 的多边形有 5192 个点（整板带挖洞），所以「走线中段穿洞」是真发现，不是包围盒误判。
 
-**接线**：工具 `stm32_pcb_reference`（第 47 个）、路由 `/ecad/reference`（第 40 条）、一键设计「4.7 参考面复核」步（布线后、DRC 前）、面板「参考面」一行计数（只报数，不留说明文字）。
+**接线**：工具 `ecad_pcb_reference`（第 47 个）、路由 `/ecad/reference`（第 40 条）、一键设计「4.7 参考面复核」步（布线后、DRC 前）、面板「参考面」一行计数（只报数，不留说明文字）。
 
 **教训**：参考面这类判据的难点不是几何，而是**口径**——必须写清楚「相邻层才算」「边界算在内」「五个采样点」，否则同一块板在两个实现里会得出完全不同的数字。
 
@@ -475,7 +497,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 
 **取证。** `kicad-cli pcb export svg` 支持 `--layers F.Cu`、`--page-size-mode 2`（只留板面）、`--exclude-drawing-sheet`、`--black-and-white`、`--mode-single`。层名用未翻译名（`F.Cu`/`In1.Cu`），一层一图，四层板跑出 258 KB / 112 KB / 168 KB / 31 KB 四张 SVG。`--page-size-mode 2` 是能叠图的关键：模式 0 会带上图框与标题栏，不同图纸尺寸下原点会漂。
 
-**落地。** `src/engine/ecad/pcb/layers.ts` 的 `exportLayerSvgs()`：用 `coverageOf` 的铜层表定顺序，逐层调 KiCad，产物落 `<工程>/hardware/out/layers/<层名去掉点>.svg`；`layerSvgArgv()` 单独抽出来（能单测 argv，不必真跑 KiCad），断言 `--page-size-mode` 后紧跟 `"2"`。工具 `stm32_pcb_layers`（第 46 个）与路由 `/ecad/layers`（第 39 条）接到它。
+**落地。** `src/engine/ecad/pcb/layers.ts` 的 `exportLayerSvgs()`：用 `coverageOf` 的铜层表定顺序，逐层调 KiCad，产物落 `<工程>/hardware/out/layers/<层名去掉点>.svg`；`layerSvgArgv()` 单独抽出来（能单测 argv，不必真跑 KiCad），断言 `--page-size-mode` 后紧跟 `"2"`。工具 `ecad_pcb_layers`（第 46 个）与路由 `/ecad/layers`（第 39 条）接到它。
 
 **数字。** 人工四层板：4 层导出成功、合计 570 KB。套件 30 套 / **327 pass / 0 fail**；包体 829.9 KB / 186 文件。
 
@@ -487,7 +509,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 
 **取证。** 拿真实的旧包验：`D:/Admin/Desktop/dsh-test/handheld/hardware/out/handheld-gerbers.zip`（131,122 字节、14 个成员、DEFLATE）。它没有 `manifest.txt`，第一项是 `index-B_Cu.gbl`。这两条正是「交给板厂前最该拦住」的东西，而原来的流程一条都发现不了。
 
-**改动。** `src/engine/ecad/deliver.ts` 的 `verifyBundle(file)` 自己解析 zip 本地头（不引入解压库）：STORE 直读、DEFLATE 走 `node:zlib` 的 `inflateRawSync`、带数据描述符（flag 0x08）直接报「无法按顺序定位」；逐成员算 CRC32（`zip.ts` 的 `crc32` 改为导出）与 sha256，检查越界路径（绝对路径/盘符/`..`/反斜杠）、重名、CRC 与内容不符、`manifest.txt` 是否第一项、清单里的文件数与字节合计是否与实际一致（**清单自己不算在字节合计里**，生成时就是这么写的）。工具 `stm32_ecad_verify`（第 45 个）与路由 `/ecad/verify-bundle`（第 38 条）都接到它，默认取 `hardware/out` 下最新的 `*.zip`。
+**改动。** `src/engine/ecad/deliver.ts` 的 `verifyBundle(file)` 自己解析 zip 本地头（不引入解压库）：STORE 直读、DEFLATE 走 `node:zlib` 的 `inflateRawSync`、带数据描述符（flag 0x08）直接报「无法按顺序定位」；逐成员算 CRC32（`zip.ts` 的 `crc32` 改为导出）与 sha256，检查越界路径（绝对路径/盘符/`..`/反斜杠）、重名、CRC 与内容不符、`manifest.txt` 是否第一项、清单里的文件数与字节合计是否与实际一致（**清单自己不算在字节合计里**，生成时就是这么写的）。工具 `ecad_verify`（第 45 个）与路由 `/ecad/verify-bundle`（第 38 条）都接到它，默认取 `hardware/out` 下最新的 `*.zip`。
 
 **数字。** 真机旧包：`ok: false`，两条问题（`bundle.manifest-order`、`bundle.manifest-missing`），notes 记「成员合计 568836 字节，文件 131122 字节」。合成好包（`manifest.txt` 第一项 + 两份制造文件）：`ok: true`、3 个成员、sha256 64 位十六进制。30 套件 / 326 pass；包体 827.3 KB / 185 文件。
 
@@ -522,7 +544,7 @@ handheld 真机：361 颗焊盘里 **100 颗可铺**、111 颗跳过（多数是
 
 **数字。** 真机两板：handheld.kicad_pcb 325 段 / 29 网 / 直角 25 / 锐角 1 / 阶梯 0 / 斜拉 3 / 多换层网 0（45 ms）；人工四层 PCB1-final.kicad_pcb 1112 段 / 137 网 / 直角 14 / 锐角 35 / 阶梯 0 / 斜拉 70 / 多换层网 4（81 ms）。斜拉从第一版的 127 条降到 70 条，靠的是「只认真正落在焊盘矩形内的端点」加「取最长接触段」——第一版把焊盘上 0.05 mm 的残段当成引出方向，方向自然乱。斜拉的严重级别定成提示而不是告警：人工板大量 45° 扇出是常见做法，作者看得见就行。
 
-验收：工具 stm32_pcb_routing（第 44 个）、路由 /ecad/routing（第 37 条）；一键设计在布线之后、DRC 之前加「4.6 布线工整度」步；30 套件 / 324 pass；包体 821.8 KB / 183 文件。
+验收：工具 ecad_pcb_routing（第 44 个）、路由 /ecad/routing（第 37 条）；一键设计在布线之后、DRC 之前加「4.6 布线工整度」步；30 套件 / 324 pass；包体 821.8 KB / 183 文件。
 
 **教训。** 「检查项要多」和「检查项要准」是两件事：把焊盘残段当引出方向，一条真问题会被数成三条假问题，最后人就不看了。加检查项之前先把「另一端是谁」定死。
 
@@ -681,7 +703,7 @@ S194/S195 让线不再乱、也不再贴着工艺下限，但 2 层预设的间�
 - `test/tool-contract-units.test.mjs`：用 stub ctx 跑一遍 `apply`，核对工具清单（42 个，名字排序后与约定清单逐个相等）、名字唯一、每个工具都有 `description`/`parameters`/`output.schema`/`execute`、`timeoutMs` 与 `isConcurrencySafe` 都给了明确值，并在同级目录存在 `dsh-stm32` 时从它的源码里抓 `_TOOL` 名做交集——**两个插件同时装的前提是工具名不重叠**。
 - `test/schema-subset-units.test.mjs`：与宿主 0.2.2 的子集规则等价的镜像校验器，扫全部工具的 `parameters` 与 `output.schema`；本机能找到 `app.asar` 时再抽出宿主真正的 `json-schema.js` 跑同一批 schema 做真值对齐，防止镜像漂移。
 
-首次跑就抓到一个真缺口：`stm32_sch_sync` 没写 `timeoutMs`（其它 41 个都有），已补 `180_000`。
+首次跑就抓到一个真缺口：`ecad_sch_sync` 没写 `timeoutMs`（其它 41 个都有），已补 `180_000`。
 
 教训：**测试删掉时，它守的那类问题不会一起消失**。拆分要删固件逻辑，但注册面的检查属于插件自身，必须留下来。
 
@@ -6826,7 +6848,7 @@ GLB 6.9 MB、导出 3 秒多，所以按「板子路径 + mtime + 大小 + 导�
 
 两处变化：
 
-- **未连接逐条列出**：`checks.ts` 的 `summarize` 从 `unconnected_items` 发现里抽出 `{net, from, to}`（`FindingPoint` 带位号、网络名、坐标），`stm32_ecad_check` 与一键设计的 DRC 步骤都改成「`未连接 [GND] DS1 @(88.35, 59.40) → 走线 @(92.25, 56.15)`」这种能照着补的格式。位号与网络名从 KiCad 的描述文本里取（`F.Cu 上 DS1 的焊盘 41 [GND]`），取不到就退回原文。
+- **未连接逐条列出**：`checks.ts` 的 `summarize` 从 `unconnected_items` 发现里抽出 `{net, from, to}`（`FindingPoint` 带位号、网络名、坐标），`ecad_check` 与一键设计的 DRC 步骤都改成「`未连接 [GND] DS1 @(88.35, 59.40) → 走线 @(92.25, 56.15)`」这种能照着补的格式。位号与网络名从 KiCad 的描述文本里取（`F.Cu 上 DS1 的焊盘 41 [GND]`），取不到就退回原文。
 - **库噪声归零**：32 条 `lib_footprint_issues` 全是「`tscircuit:chip` 这个库不在本机」。tscircuit 导出的板子把 32 个元件全叫同一个 `tscircuit:chip`（几何各异），所以不是缓存问题，是名字复用。`materializeBoardLibraries` 按位号把它们拆成 `tscircuit_local:<name>_<ref>`，把每块的几何写进 `hardware/libs/tscircuit_local.pretty/*.kicad_mod`，再登记 `${KIPRJMOD}` 的库表项。
 
 同一块板前后：`errors 6 / warnings 34（lib_footprint_issues 32）` → `errors 11 / warnings 2`。警告清掉以后**多出 5 条真错误**（`hole_clearance` 4、`copper_edge_clearance` 1）——库加载不起来时，这两类检查根本没跑。教训：把噪声压下去不一定让数字变好看，它常常让被噪声挡住的错误露出来。
@@ -6901,7 +6923,7 @@ C40              4.95 → 3.38 mm
 
 同一颗脚上挂多颗电容时，位置会沿脚周围散开（半径随拥挤度增长），这也是为什么第一版量出来 5 颗全落在 1.38 mm——它们互相压在一起。修正办法是把「已定下的电容」也加进障碍列表。
 
-工具 `stm32_pcb_place` 增 `refineDecaps`（默认开）与 `schematicFile`；不传就自动认板子旁边那张原理图（`defaultSchematicFile`：同名 `.kicad_sch`、同类目录、`../schematic/schematic.kicad_sch`），认到就在 notes 里写明用了哪张。没有原理图时不瞎挪，notes 直接说明「不知道哪根是电源输入脚」。落位用同一套 pcbnew 脚本，每轮带 `keepTracks: true`（实测 `removedTracks: 0`），不会清掉已有走线。
+工具 `ecad_pcb_place` 增 `refineDecaps`（默认开）与 `schematicFile`；不传就自动认板子旁边那张原理图（`defaultSchematicFile`：同名 `.kicad_sch`、同类目录、`../schematic/schematic.kicad_sch`），认到就在 notes 里写明用了哪张。没有原理图时不瞎挪，notes 直接说明「不知道哪根是电源输入脚」。落位用同一套 pcbnew 脚本，每轮带 `keepTracks: true`（实测 `removedTracks: 0`），不会清掉已有走线。
 
 同一颗脚上挂多颗电容、以及「挪完又空出更好的位置」这两件事，让单轮不够：真机上第一轮挪 5 颗，第二轮又挪 3 颗，第三轮 1 颗。所以工具里跑最多三轮 —— 但**每颗电容只挪一次**（记下已挪过的位号，后续轮次跳过），否则它会在两个「各短 1 mm」的位置之间来回摆，永远收敛不了。
 
@@ -6930,7 +6952,7 @@ S203 的去耦检查是「每颗电容离最近的 IC 焊盘多远」，一条�
 
 没有原理图时降级回「最近焊盘」判据，并把 severity 从 error 降到 warning，同时写清楚「分不清哪些脚是电源输入脚，多电源脚芯片可能误报」。
 
-实现：`src/engine/ecad/pcb/decap-plan.ts` 的 `planDecaps(pins, caps)` 只做纯配对（无文件 IO），`layout-check.ts` 负责从原理图取脚、从板子取坐标。工具 `stm32_pcb_layout` 增 `schematicFile`（缺省在板子旁边与 `hardware/schematic/` 里找），输出多一行「去耦：N 个电源输入脚，其中 M 个分到电容，K 个所在网络没有电容」。
+实现：`src/engine/ecad/pcb/decap-plan.ts` 的 `planDecaps(pins, caps)` 只做纯配对（无文件 IO），`layout-check.ts` 负责从原理图取脚、从板子取坐标。工具 `ecad_pcb_layout` 增 `schematicFile`（缺省在板子旁边与 `hardware/schematic/` 里找），输出多一行「去耦：N 个电源输入脚，其中 M 个分到电容，K 个所在网络没有电容」。
 
 真机（D_NFC 夹具，43 元件 / 5 个 power_in）：
 
@@ -6978,7 +7000,7 @@ note  有 2 个电源脚所在网络上没有电容：U18.13(VCC)、U18.4(VCC)
 
 ### 二百零一（S195）、自有规则布线：不再让引擎按工艺下限自作主张
 
-**做了什么**：新增 `src/engine/ecad/pcb/krt-own.ts`，绕过 `autoroute.py` 直接调 `py_router/route.py`，把线宽、间距、电源网与电源线宽、层、排序策略、过孔尺寸、最多拆几次线、45° 平滑**显式传进去**；`stm32_pcb_autoroute` 增 `strategy: "krt" | "own"`（默认 krt）与 `nets` 参数。
+**做了什么**：新增 `src/engine/ecad/pcb/krt-own.ts`，绕过 `autoroute.py` 直接调 `py_router/route.py`，把线宽、间距、电源网与电源线宽、层、排序策略、过孔尺寸、最多拆几次线、45° 平滑**显式传进去**；`ecad_pcb_autoroute` 增 `strategy: "krt" | "own"`（默认 krt）与 `nets` 参数。
 
 **为什么绕**：`autoroute.py` 的语义是「按工艺下限布一遍」（它自己的注释：net class 高于 floor 只是 aspirational），所以我们写进 `.kicad_dru` 的 0.2 mm 从来不是布线的目标值。`route.py` 才吃显式参数。
 
@@ -6988,12 +7010,12 @@ note  有 2 个电源脚所在网络上没有电容：U18.13(VCC)、U18.4(VCC)
 - `route.py --track-width 0.30 --clearance 0.20 --layers F.Cu B.Cu --ordering mps --smoothing --max-ripup 2`：11.9 s、两个网都布通（`routed_single: [LCD_RST, BUZZ]`）、14 段、线宽 0.3 与 0.127（后者是焊盘处 neckdown）、`min_clearance_used 0.1818`。
 - 参数形态踩坑：`--nets`、`--layers`、`--power-nets`、`--power-nets-widths` 在 route.py 里都是 `nargs="+"`，必须传多个独立 token，拼成 `"A,B"` 会被当成一个不存在的网络名（第一次探针就因此报 `none of the requested net name(s) exist`）。
 
-**面板入口（同批）**：`/ecad/action` 增 `route-own` 动作、面板「电路设计」加「自有规则布线」按钮（走同一套 preset，产出 `<板名>.own.kicad_pcb`，不直接覆盖原板；要写回用 `stm32_pcb_autoroute strategy=own apply=true`）。
+**面板入口（同批）**：`/ecad/action` 增 `route-own` 动作、面板「电路设计」加「自有规则布线」按钮（走同一套 preset，产出 `<板名>.own.kicad_pcb`，不直接覆盖原板；要写回用 `ecad_pcb_autoroute strategy=own apply=true`）。
 **验证**：26 套件 / 293 pass / 0 fail；`pack-smoke` 通过；包体 612.2 KB / 173 文件（解包 2772.6 KB）。
 
 ### 二百（S194）、布线后处理与书本规则：先修线形，再谈拆线重试
 
-**做了什么**：新增 `src/engine/ecad/pcb/route-opt.ts`，布线结果出板前过三关——45° 合法化（不合法的斜线拆成「正交段 + 45° 段」，端点不动）、共线合并（同网络同层同宽首尾相接的段合成一段）、悬浮过孔清理（两端都不接线的过孔删掉）。工具 `stm32_pcb_route` 增 `optimize` 参数（默认开），报告里给出 45° 段占比。
+**做了什么**：新增 `src/engine/ecad/pcb/route-opt.ts`，布线结果出板前过三关——45° 合法化（不合法的斜线拆成「正交段 + 45° 段」，端点不动）、共线合并（同网络同层同宽首尾相接的段合成一段）、悬浮过孔清理（两端都不接线的过孔删掉）。工具 `ecad_pcb_route` 增 `optimize` 参数（默认开），报告里给出 45° 段占比。
 
 **为什么先做它**：`KRT` 的栅格布线天生带锯齿，直接写板后 DRC 与人工都要重看；线形整理不改连通性，风险最低、收益最直观。拆线重试（freerouting 的 rip-up + 协商拥塞）留给下一步，因为它要改搜索本身。
 
@@ -7055,7 +7077,7 @@ DFM 里新增三条提示（`dfm.trace-tier`、`dfm.hole-tier`、`dfm.stackup-ti
 
 前面几轮把 Gerber、钻孔、CPL、BOM 都做对了，但它们是四个散落的文件：板厂要 Gerber+钻孔，SMT 厂要 CPL+BOM，人还得逐个去 out/ 里挑。会话里那边干脆写了个 `export_manufacturing.py` 一次出整套——插件该自己会。
 
-现在 `stm32_ecad_export` 加 `bundle: true`，导出完把这些打进一个 zip：
+现在 `ecad_export` 加 `bundle: true`，导出完把这些打进一个 zip：
 
 ```
 manifest.txt          每个文件的字节数 + 这次导出的说明（重铺了几个铺铜区、CPL 平移了多少）
@@ -7148,7 +7170,7 @@ bom.csv               circuit.json 在附近时自动生成；手工板没有源
 
 ### 一百九十、换封装：交给 pcbnew 换，网络按焊盘号搬（S182）
 
-S181 给出候选，S182 负责真的换过去。`stm32_pcb_swap` 走 pcbnew 的 python 脚本：`LoadBoard` → `FindFootprintByReference` → `FootprintLoad(<库>.pretty, <名>)` → 新件的 `SetPosition/SetOrientation/SetReference/SetValue` 对齐旧件 → 按焊盘编号从 `board.GetNetInfo().NetsByName()` 搬网络 → `apply` 时才 `Remove(old)` / `Add(new)` / `SaveBoard`。默认只预演，写盘前留 `.bak`。
+S181 给出候选，S182 负责真的换过去。`ecad_pcb_swap` 走 pcbnew 的 python 脚本：`LoadBoard` → `FindFootprintByReference` → `FootprintLoad(<库>.pretty, <名>)` → 新件的 `SetPosition/SetOrientation/SetReference/SetValue` 对齐旧件 → 按焊盘编号从 `board.GetNetInfo().NetsByName()` 搬网络 → `apply` 时才 `Remove(old)` / `Add(new)` / `SaveBoard`。默认只预演，写盘前留 `.bak`。
 
 **真机（tetris，U1）**：`tscircuit:chip_qfp48_w7_5mm_p0_5mm` → `Package_QFP:LQFP-48_7x7mm_P0.5mm`，48 个焊盘、28 个网络按编号搬过去；焊盘从 `1×0.25 @ -4.15` 变成 `1.475×0.3 @ -4.1625`；模型从 `${KIPRJMOD}/3dmodels/tscircuit_builtin.3dshapes/…` 换成 `${KICAD10_3DMODEL_DIR}/Package_QFP.3dshapes/…`，3D 预览里 U1 从此有实体。
 
@@ -7178,7 +7200,7 @@ S181 给出候选，S182 负责真的换过去。`stm32_pcb_swap` 走 pcbnew 的
 
 三条口径：
 
-1. **导出的是几何，不是设计数据**。GLB/STEP 里没有网络语义，不能反推网表——反推要走 `stm32_sch_import` 读板子。
+1. **导出的是几何，不是设计数据**。GLB/STEP 里没有网络语义，不能反推网表——反推要走 `ecad_sch_import` 读板子。
 2. **缺 3D 模型的器件就是空的**。导出前 `collectBoardModels` 把「位号：路径」写进 notes；`--subst-models` 只解决「同名 VRML 换成 STEP」，不解决「文件根本不存在」。tetris 上 J1（`fpc40.step`）与 U1（`qfp48_w7.5mm_p0.5mm.step`）就是这样。
 3. **GLB 不认丝印几何**。`--include-silkscreen` 在 STEP 里能出丝印面，GLB 没有对应表达；差异写进 notes，不假装「加了参数就一样」。
 
@@ -7192,7 +7214,7 @@ S181 给出候选，S182 负责真的换过去。`stm32_pcb_swap` 走 pcbnew 的
 - 判据只有三条，全部是磁盘事实：族（qfp/qfn/fpc/soic/sot 从封装名认）→ 引脚数（封装名里的数字，缺了数焊盘）→ 间距（`p0.5mm`、也认 tscircuit 的 `p0_5mm`）。间距对不上的直接不列；本体宽度只加分不过滤（`w7_5mm` 是含引脚的最大宽度，不是本体）。
 - 候选只来自对应官方库（`Package_QFP` / `Package_DFN_QFN` / `Connector_FFC-FPC` / `Package_SO` / `Package_TO_SOT_SMD`），STEP 按 `<Lib>.3dshapes/<Name>.step`（也认 `.wrl`）实际存在才标 `has3d`。
 - 真机（tetris）：`U1`（`tscircuit:chip_qfp48_w7_5mm_p0_5mm`）→ `Package_QFP:LQFP-48_7x7mm_P0.5mm`（有 STEP）与两个 1EP 变体；`J1`（`tscircuit:connector_fpc40`）→ `Connector_FFC-FPC:Hirose_FH12-40S-0.5SH_1x40-1MP_P0.50mm_Horizontal`（有 STEP），同时提醒「板子上的封装名没写间距，换之前核对」。
-- 呈现：`stm32_pcb_3d` 的输出与 `/ecad/render3d` 回包都带 `fixes`，面板在「缺 3D 模型」下面列前四条；只给候选，不替人改板子。
+- 呈现：`ecad_pcb_3d` 的输出与 `/ecad/render3d` 回包都带 `fixes`，面板在「缺 3D 模型」下面列前四条；只给候选，不替人改板子。
 - 教训：封装名的信息量决定建议质量——`w7_5mm` 与 `P0_5mm` 这种带下划线的写法要单独认，否则所有候选都「对不上间距」，等于没建议。
 
 ### 一百八十八、3D 预览：渲的是 KiCad 的渲染器，缺模型就空着（S180）
@@ -7203,13 +7225,13 @@ S181 给出候选，S182 负责真的换过去。`stm32_pcb_swap` 走 pcbnew 的
   1. 模型路径两处替换：`${KIPRJMOD}` → 板子所在目录，`${KICAD10_3DMODEL_DIR}`/`${KISYS3DMOD}` → KiCad 安装里的 3dmodels；替换不了的按原样报缺失。
   2. 缺文件要点名：tetris 板 40 个模型引用里 `J1`（`tscircuit_builtin.3dshapes/fpc40.step`）与 `U1`（`qfp48_w7.5mm_p0.5mm.step`）不存在——tscircuit 只登记了内置封装名，没有生成这两个 STEP；斜视图上正是这两处空着，报告与图对得上。
   3. 内嵌图片设上限：路由把 PNG 转 base64 给面板直接显示，超过 1.5 MB 就不内嵌、只给路径，避免一次回包几百 KB 到几 MB。
-- 用法：工具 `stm32_pcb_3d`（`side`/`rotate`/`perspective`）、面板「3D 预览」三档（顶/底/斜视）、路由 `GET /ecad/render3d`。真机 1200×900：顶视 51,684 B、斜视（`-45,0,45` + 透视）193,598 B，回包 1.25 s。
-- 边界：渲染器是 KiCad 的，不是我们的；PCB 真源仍以 `hardware/kicad/*.kicad_pcb` 为准，改了 `circuit.tsx` 要先重建。GLB/STEP 导出继续走 `stm32_ecad_export`。
+- 用法：工具 `ecad_pcb_3d`（`side`/`rotate`/`perspective`）、面板「3D 预览」三档（顶/底/斜视）、路由 `GET /ecad/render3d`。真机 1200×900：顶视 51,684 B、斜视（`-45,0,45` + 透视）193,598 B，回包 1.25 s。
+- 边界：渲染器是 KiCad 的，不是我们的；PCB 真源仍以 `hardware/kicad/*.kicad_pcb` 为准，改了 `circuit.tsx` 要先重建。GLB/STEP 导出继续走 `ecad_export`。
 - 教训：3D 图是「模型覆盖率的体检」——图上空一块，多半不是渲染坏了，而是那个封装没有 STEP；先看 missing 再怀疑渲染器。
 
 ### 一百八十七、3D 模型跟着封装进工程（S179）
 
-`stm32_part_import` 复制 `.kicad_mod` 时，封装里那条 `(model "${KICAD10_3DMODEL_DIR}/…")` 仍指向 KiCad 安装目录。换台机器、KiCad 版本变了，模型就丢——封装还是好的，3D 视图里却成了空壳。这一轮把模型也收进工程：只搬封装**真正引用**的那一个文件，路径改写成工程内相对写法。
+`ecad_part_import` 复制 `.kicad_mod` 时，封装里那条 `(model "${KICAD10_3DMODEL_DIR}/…")` 仍指向 KiCad 安装目录。换台机器、KiCad 版本变了，模型就丢——封装还是好的，3D 视图里却成了空壳。这一轮把模型也收进工程：只搬封装**真正引用**的那一个文件，路径改写成工程内相对写法。
 
 - 解析与定位：`parseModelRef(modText)` 取第一个 `(model "…")`；`resolveModelPath(path, model3dDir)` 把 `${KICADnn_3DMODEL_DIR}` / `${KISYS3DMOD}` 换成 `toolchain.model3dDir`，其它写法（绝对路径、`${KIPRJMOD}`）原样保留。文件存在才搬，不存在只在 notes 里说「引用了 X，但在 KiCad 里没找到（找的是 Y）」并保持原路径——不静默改路径，否则模型照样不在。
 - 落点与改写：复制到 `hardware/libs/3d/<Lib>.3dshapes/<文件名>`，封装里的路径改成 `${KIPRJMOD}/../libs/3d/<Lib>.3dshapes/<文件名>`。`${KIPRJMOD}` 是工程目录（`hardware/kicad`），`../libs/3d` 正好落在库文件旁边，跟着工程一起走。
@@ -7220,7 +7242,7 @@ S181 给出候选，S182 负责真的换过去。`stm32_pcb_swap` 走 pcbnew 的
 
 ### 一百八十六、立创封装：KiCad 库里没有就从页面转（S178）
 
-`stm32_part_import` 原先只从 KiCad 官方库复制封装，找不到就直接报「库里没有这个封装」；立创编号只用来查型号、品牌与手册。实际选型里常遇到官方库没有的封装（模块、专用连接器、厂牌定制外形），于是补一条回退路径：从立创页面的封装图形转成 `.kicad_mod`。
+`ecad_part_import` 原先只从 KiCad 官方库复制封装，找不到就直接报「库里没有这个封装」；立创编号只用来查型号、品牌与手册。实际选型里常遇到官方库没有的封装（模块、专用连接器、厂牌定制外形），于是补一条回退路径：从立创页面的封装图形转成 `.kicad_mod`。
 
 - 接口：`https://easyeda.com/api/products/<C编号>/components?version=6.4.19.5` 返回 JSON，封装图形在 `result.packageDetail.dataStr`；`/api/components/<编号>` 是 404，别试。`dataStr.shape` 在现版本是**字符串数组**，每条一个命令；旧数据才是逗号拼接的单个字符串，两种都接。
 - 单位与坐标：EasyEDA 的 1 unit = 10 mil = 0.254 mm；焊盘坐标相对 `head.x/y`（画布中心），**两个轴都取反**——`kx = -(x - cx) * 0.254`、`ky = -(y - cy) * 0.254`。取反不是猜的：拿 C6186（AMS1117-3.3）与官方 `Package_TO_SOT_SMD.pretty/SOT-223-3_TabPin2.kicad_mod` 对照，焊盘 1/2/3 的 y 与 tab 的 x 都恰好反号；尺寸差属不同 land pattern，不影响方向。
@@ -7244,7 +7266,7 @@ S181 给出候选，S182 负责真的换过去。`stm32_pcb_swap` 走 pcbnew 的
 
 真机（`pipe3`）：克隆 `R1` → `R30`（`4k7`、`Resistor_SMD:R_0402_1005Metric`）后，计划 1 件；脚本 `rc=0`、`added:1`，板子里出现 `R30` 的 Reference；`tscircuit:` 封装的两个件如实列进「没有 Footprint 属性，不补到板上」。
 
-工具 `stm32_sch_sync`（默认只出计划，`apply: true` 才写）、路由 `/schematic/sync`（GET 计划 / POST 应用）。教训：判断「有没有封装」要按图纸的实际写法把两处都读一遍；暂定坐标必须写进 notes，否则人会以为已经摆好。
+工具 `ecad_sch_sync`（默认只出计划，`apply: true` 才写）、路由 `/schematic/sync`（GET 计划 / POST 应用）。教训：判断「有没有封装」要按图纸的实际写法把两处都读一遍；暂定坐标必须写进 notes，否则人会以为已经摆好。
 
 ### 一百八十四、手绘层也进网表门禁：只比元件与网络，不比坐标（S176）
 
@@ -7256,7 +7278,7 @@ S181 给出候选，S182 负责真的换过去。`stm32_pcb_swap` 走 pcbnew 的
 
 **只问两边都有的元件。** `pinsChanged` 会过滤掉只在一侧存在的位号——那些已经由 `partsOnlyInHand/Build` 报过了，重复报只会让人分不清主次。
 
-**两条提示，两种改法。** `hand.part-not-in-build` 说「手绘层多了元件」，修法是吸收回源（`stm32_sch_import`）或明确手绘层就是最终图纸；`hand.net-diff` 说「N 个引脚的网络不同」，修法是先确认哪边是想要的，要保留手绘改法就吸收回源，否则用 seed 重新拷底图。
+**两条提示，两种改法。** `hand.part-not-in-build` 说「手绘层多了元件」，修法是吸收回源（`ecad_sch_import`）或明确手绘层就是最终图纸；`hand.net-diff` 说「N 个引脚的网络不同」，修法是先确认哪边是想要的，要保留手绘改法就吸收回源，否则用 seed 重新拷底图。
 
 **顺手修掉一个解析缺陷。** 手绘层的导线原来写成一条多点的 `(wire (pts …))`，末端折点在 KiCad 里是折点，但不少解析器只认首两点，结果是「线画上了、网络没连上」。现在一段一个 `wire` 块，`nets.ts` 与 `kicad-cli` 读出来一致。
 
@@ -7282,7 +7304,7 @@ S181 给出候选，S182 负责真的换过去。`stm32_pcb_swap` 走 pcbnew 的
 
 ### 一百八十二、手绘层：图纸可以直接写，不需要开 KiCad（S174）
 
-`stm32_pcb_ipc` 走的是 IPC，编辑器和它的 socket 必须在跑。原理图没有这条约束：`.kicad_sch` 是文本，改它不需要任何进程。所以手绘层做成纯文件操作，校验交给 `kicad-cli sch export netlist`——那是命令行，不开窗口。
+`ecad_pcb_ipc` 走的是 IPC，编辑器和它的 socket 必须在跑。原理图没有这条约束：`.kicad_sch` 是文本，改它不需要任何进程。所以手绘层做成纯文件操作，校验交给 `kicad-cli sch export netlist`——那是命令行，不开窗口。
 
 **先解决"写在哪"。** 生成目录 `hardware/circuit/dist/<工程>/kicad/*.kicad_sch` 每次构建都会被 tscircuit 重写，画在那里等于白画。手绘层固定在 `hardware/schematic/<name>.kicad_sch`，构建从不触碰；第一次用 `seed: true` 从最近一次构建拷一份底图，已存在时不覆盖。
 
@@ -7310,7 +7332,7 @@ S181 给出候选，S182 负责真的换过去。`stm32_pcb_swap` 走 pcbnew 的
 
 ### 一百八十、吸收：tscircuit 仍是源，KiCad 里改的按网表差异写回（S172）
 
-**为什么是这条路线。** 图纸与板子的唯一写者仍是 tscircuit：`stm32_ecad_build` 每次重写 `hardware/circuit/dist/<工程>/kicad/`，直接改 `.kicad_sch` 下一次构建就没了。而 KiCad 10.0.7 的 IPC 只有原理图**写**的 handler（`CreateItems` / `UpdateItems` / `DeleteItems` / `PlaceSymbol`），没有 `GetItems`，也读不回图元。于是用户显式在 KiCad 里改，工具只读板子、按**网表差异**把改动吸收回 `index.circuit.tsx`，下一次构建重新导出图纸——坐标与画法会被重排，这是这条路线接受的代价。
+**为什么是这条路线。** 图纸与板子的唯一写者仍是 tscircuit：`ecad_build` 每次重写 `hardware/circuit/dist/<工程>/kicad/`，直接改 `.kicad_sch` 下一次构建就没了。而 KiCad 10.0.7 的 IPC 只有原理图**写**的 handler（`CreateItems` / `UpdateItems` / `DeleteItems` / `PlaceSymbol`），没有 `GetItems`，也读不回图元。于是用户显式在 KiCad 里改，工具只读板子、按**网表差异**把改动吸收回 `index.circuit.tsx`，下一次构建重新导出图纸——坐标与画法会被重排，这是这条路线接受的代价。
 
 **怎么读。** `src/engine/ecad/import.ts`：
 
@@ -7347,7 +7369,7 @@ ApiError: KiCad returned error: no handler available for request of type
 
 **退路：编辑存成指令，构建收尾重放**
 
-tscircuit 是原理图与 PCB 的唯一写者，每次 `stm32_ecad_build` 都会重写 `dist/<工程>/kicad/*.kicad_sch`——直接改文件会被下一次构建抹掉。于是把人工编辑拆成两层：
+tscircuit 是原理图与 PCB 的唯一写者，每次 `ecad_build` 都会重写 `dist/<工程>/kicad/*.kicad_sch`——直接改文件会被下一次构建抹掉。于是把人工编辑拆成两层：
 
 - 指令层：`circuit/schematic-edits.json`，只有两种动作——`{op:"connect",a:{ref,pin},b:{ref,pin}}` 与 `{op:"label",at:{ref,pin},text}`。
 - 重放层：`src/engine/schematic/edit.ts` 的 `applySchEdits()` 在构建收尾把指令画进刚生成的图纸（`(wire …)` 加在末尾 `)` 之前，L 形三点或同轴一段；`(label …)` 带 `justify left bottom`）。
@@ -7356,7 +7378,7 @@ tscircuit 是原理图与 PCB 的唯一写者，每次 `stm32_ecad_build` 都会
 
 **为什么要「立刻重放」**
 
-指令存下来但图纸没变，用户看到的还是旧图，会以为没生效。`stm32_sch_edit` 在 `add` 之后立刻对最近一次构建重放一次（`replayNow`）；没有构建产物时如实说「指令已存，下次 stm32_ecad_build 时重放」。`clear` 只清指令表，已经画在图纸上的线要等下次构建才会消失——这条也写进返回文案。
+指令存下来但图纸没变，用户看到的还是旧图，会以为没生效。`ecad_sch_edit` 在 `add` 之后立刻对最近一次构建重放一次（`replayNow`）；没有构建产物时如实说「指令已存，下次 ecad_build 时重放」。`clear` 只清指令表，已经画在图纸上的线要等下次构建才会消失——这条也写进返回文案。
 
 **面板**
 
@@ -7383,19 +7405,19 @@ tscircuit 是原理图与 PCB 的唯一写者，每次 `stm32_ecad_build` 都会
 | 环节 | 手段 | 结果 |
 | --- | --- | --- |
 | 原理图 | tscircuit `index.circuit.tsx` | 9.1 s，ERC 0 错 / 2 警（两端悬空，符合预期） |
-| 放置 | `stm32_pcb_place` | 3 / 3 个元件，清掉 4 条旧走线 |
-| 布线 | `stm32_pcb_autoroute` | 6.8 s、4 段、0 过孔、0 未连接 |
-| 校验 | `check_connected.py` + `kicad-cli pcb drc` + `stm32_netgate` | 全连通；DRC 0 错 / 9 警；网表 2/2 网络对上 |
+| 放置 | `ecad_pcb_place` | 3 / 3 个元件，清掉 4 条旧走线 |
+| 布线 | `ecad_pcb_autoroute` | 6.8 s、4 段、0 过孔、0 未连接 |
+| 校验 | `check_connected.py` + `kicad-cli pcb drc` + `ecad_netgate` | 全连通；DRC 0 错 / 9 警；网表 2/2 网络对上 |
 
 **bug 1：输出 schema 少一个字段，工具报「invalid output」**
 
-`stm32_pcb_autoroute` 的 `steps` 项声明了 `tag/what/why/optional` 且 `additionalProperties: false`，而引擎产出的每一步还带 `tool`（KRT 里是 `route` / `route_p2`）。宿主校验失败，整次调用被判失败——**板子其实已经布完了**，用户看到的是错误。修法：schema 补 `tool` 并加入 `required`。
+`ecad_pcb_autoroute` 的 `steps` 项声明了 `tag/what/why/optional` 且 `additionalProperties: false`，而引擎产出的每一步还带 `tool`（KRT 里是 `route` / `route_p2`）。宿主校验失败，整次调用被判失败——**板子其实已经布完了**，用户看到的是错误。修法：schema 补 `tool` 并加入 `required`。
 
 教训：`additionalProperties: false` 的 schema 是白名单，引擎新增字段就要同步 schema，否则功能正确、接口失败。
 
 **bug 2：找不到板子就报「先跑一次构建」**
 
-`stm32_pcb_place` / `autoroute` 取板只查 `hardware/kicad`，而 tscircuit 把板子写在 `hardware/circuit/dist/<入口>/kicad/`。新工程第一次跑就撞上「还没有 .kicad_pcb：先跑一次构建」，明明刚构建完。修法：新增 `pickBoard(projectDir, workspace, explicit)`——显式 → `hardware/kicad` → `findLatestKicadBuild()` 的产物，四处取板点统一走它。
+`ecad_pcb_place` / `autoroute` 取板只查 `hardware/kicad`，而 tscircuit 把板子写在 `hardware/circuit/dist/<入口>/kicad/`。新工程第一次跑就撞上「还没有 .kicad_pcb：先跑一次构建」，明明刚构建完。修法：新增 `pickBoard(projectDir, workspace, explicit)`——显式 → `hardware/kicad` → `findLatestKicadBuild()` 的产物，四处取板点统一走它。
 
 **还没修的一条：线宽判据与布线器不同档**
 
@@ -7425,7 +7447,7 @@ tscircuit 是原理图与 PCB 的唯一写者，每次 `stm32_ecad_build` 都会
 - 新路由要同时进 `WEB_API_PATHS`、GET 无 body 白名单、host 的 `registerWebRoutes` 分发。这次只加了前两处，第一次跑测试就是 `405 !== 200`——漏的是白名单，因为 `/ecad/netgate` 只有 GET。
 - 测试里造「图纸更新、板子陈旧」不能拿当前时间减一小时：夹具里的时间戳可能比现在还旧，差额是负的。要以**对方文件**的时间为基准（`statSync(schematic).mtimeMs / 1000 - 3600`），否则测出来永远是 0，而实现对得很。
 
-工具是 `stm32_netgate`（第 60 个），路由 `/ecad/netgate`（第 64 条），面板「电路设计 → 一致性」一屏显示状态、网络数与前三条问题。判据是：**能证明的才报，证明不了的说「无法判断」**。
+工具是 `ecad_netgate`（第 60 个），路由 `/ecad/netgate`（第 64 条），面板「电路设计 → 一致性」一屏显示状态、网络数与前三条问题。判据是：**能证明的才报，证明不了的说「无法判断」**。
 
 
 
@@ -7454,7 +7476,7 @@ P3 的最后一项：S157 算出了「50 Ω 该多宽」，但结果停在面板
   1. **单端 50 Ω 必须点名**（nets）。不点名就一条都不写——整板统一线宽不是「阻抗」，是偷懒。
   2. **差分对从板子里认**，最多 12 对；认出来就同时写 track_width 与 diff_pair_gap 两条规则（间距是差分阻抗的主要旋钮）。
   3. 写盘时**基础四条 + 阻抗规则一起写**：嘉立创 最小线宽/最小间距/最小孔径/最小环宽（取 fabFloorForLayers(copperLayers)，与 S149 同源），所以写多少次都是同一份完整文件，不会只剩阻抗规则。
-- 工具 stm32_impedance（第 59 个，参数 projectDir/boardFile/nets/spacingMm/write）、路由 /ecad/impedance（第 63 条，GET 出规则文本、POST {write:true} 才写盘，与 /ecad/brief、/ecad/mech 同一套两动词登记）、面板「叠层」块里的「写入阻抗规则」按钮。
+- 工具 ecad_impedance（第 59 个，参数 projectDir/boardFile/nets/spacingMm/write）、路由 /ecad/impedance（第 63 条，GET 出规则文本、POST {write:true} 才写盘，与 /ecad/brief、/ecad/mech 同一套两动词登记）、面板「叠层」块里的「写入阻抗规则」按钮。
 
 **真机**
 
@@ -7482,21 +7504,21 @@ P3 的第三项。S158 的 EMC 体检只回答「电源线够不够宽、有没�
 
 三条口径：
 
-- **只认 `filled_polygon`，不认 `polygon`**。`polygon` 是铺铜的边界，`filled_polygon` 才是真的铜皮。tetris 板的 In1/In2 各有一块 zone，但 `grep -c filled_polygon` 为 0 —— 导出前没 refill，铜皮根本不存在。第一版把边界当铜皮，报了「80% 采样点落在铺铜外」；改成只认填充后，结论变成「有 2 个铺铜区只有轮廓、没有填充：按未铺铜处理，先跑一次 `stm32_pcb_ipc action=refill` 再体检」。
+- **只认 `filled_polygon`，不认 `polygon`**。`polygon` 是铺铜的边界，`filled_polygon` 才是真的铜皮。tetris 板的 In1/In2 各有一块 zone，但 `grep -c filled_polygon` 为 0 —— 导出前没 refill，铜皮根本不存在。第一版把边界当铜皮，报了「80% 采样点落在铺铜外」；改成只认填充后，结论变成「有 2 个铺铜区只有轮廓、没有填充：按未铺铜处理，先跑一次 `ecad_pcb_ipc action=refill` 再体检」。
 - **差分对内部不算串扰**。差分线本来就贴着走，那是设计意图。第一版把 USB_DP 与 USB_DN 报成串扰，等于把正确画法判成错误。
 - **数不出来就说数不出来**。板子上没有已填充的铺铜、没有差分对、没有并行线段时，对应数组为空并在 notes 里说明，不用 0 充当「合格」。
 
 真机（tetris-handheld，20 ms）：差分对 0 组、串扰 0 处、回流无法判断（铺铜未填充），notes 两条如实说明。合成夹具（S167 单测）覆盖：0.15 mm 的差分对算画对、0.05 mm 的平行线报串扰、In1 已填充铜皮让 F.Cu 走线 100% 覆盖、只有轮廓的 zone 进 notes。
 
-接入点：`stm32_emc` 增 `deep`（默认 true，false 只跑 S158 的基础项）、`/ecad/emc` 回包增 `deep`、面板「EMC」块多一行「差分对 N 组 · 回流 … 覆盖 x% · 串扰 N 处」。
+接入点：`ecad_emc` 增 `deep`（默认 true，false 只跑 S158 的基础项）、`/ecad/emc` 回包增 `deep`、面板「EMC」块多一行「差分对 N 组 · 回流 … 覆盖 x% · 串扰 N 处」。
 
 教训：**「铜在哪」不能靠边界推断**。铺铜文件里同时存在边界与填充两套几何，选错那套，后面所有几何判据都会得出恰好相反的错误结论——而且错得很像真的。
 
 ### 一百七十四、制造文件回看：把 Gerber 读回来，交付前亲眼看一遍（S166）
 
-目的：`stm32_ecad_export` 导出的 Gerber 与钻孔是「交给板厂的那份东西」，它不是 `.kicad_pcb`——中间隔了 Gerber 生成与层映射，出了问题在 KiCad 里看不出来。所以这一层把导出的文件读回来画成一张图，交付前用眼睛核对：板框对不对、铜有没有异常、丝印有没有压到焊盘、孔是不是都在板上。
+目的：`ecad_export` 导出的 Gerber 与钻孔是「交给板厂的那份东西」，它不是 `.kicad_pcb`——中间隔了 Gerber 生成与层映射，出了问题在 KiCad 里看不出来。所以这一层把导出的文件读回来画成一张图，交付前用眼睛核对：板框对不对、铜有没有异常、丝印有没有压到焊盘、孔是不是都在板上。
 
-落点：`src/engine/ecad/pcb/gerber.ts`（`readGerberSet` / `parseGerber` / `parseExcellon`）、工具 `stm32_pcb_gerber`（第 58 个）、路由 `/ecad/gerber`（第 62 条）、面板「制造文件」区块（顶层 / 底层 / 丝印 / 全部 四个预设 + 刷新）。
+落点：`src/engine/ecad/pcb/gerber.ts`（`readGerberSet` / `parseGerber` / `parseExcellon`）、工具 `ecad_pcb_gerber`（第 58 个）、路由 `/ecad/gerber`（第 62 条）、面板「制造文件」区块（顶层 / 底层 / 丝印 / 全部 四个预设 + 刷新）。
 
 只实现 KiCad 实际会写的那部分：RS-274X 的 `D01/D02/D03`、圆/矩形/椭圆光圈、`G36/G37` 区域、圆弧（按弦长 0.2 mm 采样成折线），以及 Excellon 的刀具表与 XY 孔位。**读不懂的构造不猜**：多边形/宏光圈、`LPC` 挖空、铣槽都计入 `skipped` 与 notes，明说「没有画」——宁可少画几块铜，也不让一张图看起来比实际更完整。
 
@@ -7514,7 +7536,7 @@ P3 的第三项。S158 的 EMC 体检只回答「电源线够不够宽、有没�
 
 目的：布线器交出板子之后，人要判断的是三件具体的事——差分对两条是不是一样长、地平面有没有被信号割碎、去耦电容离引脚是不是太远。这三件事都能从 `.kicad_pcb` 的几何与网络名算出来，所以这一层只做算术，不做仿真。
 
-落点：`src/engine/ecad/pcb/links.ts`（`analyzeLinks` / `readLinks`）、工具 `stm32_pcb_links`（第 57 个）、路由 `/ecad/links`（第 61 条）、面板「布线体检」区块。
+落点：`src/engine/ecad/pcb/links.ts`（`analyzeLinks` / `readLinks`）、工具 `ecad_pcb_links`（第 57 个）、路由 `/ecad/links`（第 61 条）、面板「布线体检」区块。
 
 三条口径（每一条都是被真数据逼出来的）：
 
@@ -7532,7 +7554,7 @@ P3 的第三项。S158 的 EMC 体检只回答「电源线够不够宽、有没�
 
 目的：板子上常有一个「手册里有、库里没有」的器件。符号和封装的形状几乎是确定的——矩形本体、左右两列引脚、四周一圈焊盘——真正容易错的是**坐标**：1 脚在左上还是左下、逆时针怎么绕、焊盘中心该落在哪。所以这一层只做排版算术，尺寸与引脚号一律由调用方从手册里取，缺一个就报错。
 
-落点：`src/engine/ecad/gen/footprint.ts` 的 `buildFootprint(spec)` 出 `.kicad_mod`（`qfp` / `soic` / `passive` 三类）、`src/engine/ecad/gen/symbol.ts` 的 `buildSymbol(spec)` 出 `.kicad_sym`（左右两列、本体宽按最长引脚名推）、工具 `stm32_symbol_footprint`（第 56 个，`action=symbol|footprint`，可 `saveAs` 落盘）。
+落点：`src/engine/ecad/gen/footprint.ts` 的 `buildFootprint(spec)` 出 `.kicad_mod`（`qfp` / `soic` / `passive` 三类）、`src/engine/ecad/gen/symbol.ts` 的 `buildSymbol(spec)` 出 `.kicad_sym`（左右两列、本体宽按最长引脚名推）、工具 `ecad_symbol_footprint`（第 56 个，`action=symbol|footprint`，可 `saveAs` 落盘）。
 
 坐标口径（都被真机校验过，不是推的）：
 
@@ -7582,7 +7604,7 @@ P3 的第三项。S158 的 EMC 体检只回答「电源线够不够宽、有没�
 
 DXF 只写 R12 的 `ENTITIES`（`LINE` × 4 + 每个**定位孔**一个 `CIRCLE`），层名 `BOARD_OUTLINE` / `HOLES_MOUNT`。元件脚的金属化孔（`thru_hole`）只计数、不进 DXF：机械那边按它们开孔会把按键脚位当成螺丝位。
 
-工具 `stm32_mech`（第 54 个，参数 `projectDir/boardFile/export/saveAs`，默认写 `mech/board.dxf`）、路由 `/ecad/mech`（第 59 条，GET 读、POST `{export:true}` 才写）、面板「机械」区块（尺寸 · 定位孔数 · 边距 + 「导出 DXF」）。
+工具 `ecad_mech`（第 54 个，参数 `projectDir/boardFile/export/saveAs`，默认写 `mech/board.dxf`）、路由 `/ecad/mech`（第 59 条，GET 读、POST `{export:true}` 才写）、面板「机械」区块（尺寸 · 定位孔数 · 边距 + 「导出 DXF」）。
 
 真机实测（tetris-handheld，62×104 mm、4 层）：46 个孔，其中定位孔 6 个（4 个 2.2 mm 在四角、2 个 0.65 mm 是 FPC 连接器的定位脚），孔到边最小 2.14 mm，无告警；DXF 562 B、6 个圆。
 
@@ -7606,11 +7628,11 @@ DXF 只写 R12 的 `ENTITIES`（`LINE` × 4 + 每个**定位孔**一个 `CIRCLE`
 
 顺带加固：`/ecad/brief` 和 `/watch` 一样是「一路径两动词」，`handleWebApi` 的 405 判断与 body 解析都按这个集合走，不再要求「非白名单即 POST」。
 
-工具 `stm32_brief`（第 52 个）与路由 `/ecad/brief`（第 58 条）共用 `collectBriefFacts` / `writeBriefs`，面板只做展示与触发。
+工具 `ecad_brief`（第 52 个）与路由 `/ecad/brief`（第 58 条）共用 `collectBriefFacts` / `writeBriefs`，面板只做展示与触发。
 
 真机实测（demo 工程）：GET 200、三份都缺、主控 `STM32F103C8T6`；POST 写出 3 份共 6.2 KB；再 POST 回 `skipped: 3`。测试：web-api 56 条、client 18 条，全量 **1260 pass / 0 fail**。
 
-教训：**把「缺什么」直接摊在面板上**，比在工具说明里写「用 stm32_brief 生成」有效得多——人不会为了看一眼状态去发一条命令。
+教训：**把「缺什么」直接摊在面板上**，比在工具说明里写「用 ecad_brief 生成」有效得多——人不会为了看一眼状态去发一条命令。
 
 ### 一百六十八、功耗与电源树电流预算：预算只合计你填的数（S160）
 
@@ -7628,7 +7650,7 @@ DXF 只写 R12 的 `ENTITIES`（`LINE` × 4 + 每个**定位孔**一个 `CIRCLE`
 
 器件的 IDD 不在这里猜：那要读手册电气特性表，随器件变；需要时 `ecad_pdf_read` 的 `table` 模式把表抽出来，再填进 `currents`。
 
-工具 `stm32_power`（第 53 个，参数 `projectDir/boardFile/currents/voltages/inputV/efficiency`）、路由 `/ecad/power`（第 57 条）、面板「电源预算」区块。
+工具 `ecad_power`（第 53 个，参数 `projectDir/boardFile/currents/voltages/inputV/efficiency`）、路由 `/ecad/power`（第 57 条）、面板「电源预算」区块。
 
 真机实测（tetris-handheld，41 元件 / 4 层）：11 ms；轨 VBUS 5 V、VBAT 3.7 V、V3V3 3.3 V、VDDA 3.3 V、VBAT_SW 未认电压；填 `V3V3 = 0.25 A` 后预算 0.25 A / 0.825 W，输入 5 V ≈ 0.194 A，估的另计 3.5 A；V3V3 上挂着 14 个位号，VBUS 上 5 个。
 
@@ -7647,9 +7669,9 @@ DXF 只写 R12 的 `ENTITIES`（`LINE` × 4 + 每个**定位孔**一个 `CIRCLE`
 - **留「待定」**：使用场景、目标成本、电流预算、环境等级、验收标准。生成器**不编**这些数字，只把问题列在「待定问题」里。编出来的指标比空着更危险——它会被当成承诺。
 - 每份文档都分「已确认事实 / 建议 / 假设 / 待定问题」，读者一眼能看出哪句是读出来的、哪句是人拍的。
 
-落盘的保守规则：`docs/` 下已有文件**默认不覆盖**（人要接着改），`force: true` 才重写骨架；`stm32_brief` 默认只回内容摘要不写盘，`write: true` 才落三份文件。
+落盘的保守规则：`docs/` 下已有文件**默认不覆盖**（人要接着改），`force: true` 才重写骨架；`ecad_brief` 默认只回内容摘要不写盘，`write: true` 才落三份文件。
 
-工具 `stm32_brief`（第 52 个，参数 `projectDir/write/force/format`）。实测 `demo` 工程：读到 `STM32F103C8T6`、板 8.4 × 4.6 mm、2 元件，notes 里如实写「没有构建产物时尺寸与元件数不写」。
+工具 `ecad_brief`（第 52 个，参数 `projectDir/write/force/format`）。实测 `demo` 工程：读到 `STM32F103C8T6`、板 8.4 × 4.6 mm、2 元件，notes 里如实写「没有构建产物时尺寸与元件数不写」。
 
 教训：**文档里最值钱的是「不知道」**——把没定的写清楚，比把没定的写成确定的更有用。
 
@@ -7669,7 +7691,7 @@ DXF 只写 R12 的 `ENTITIES`（`LINE` × 4 + 每个**定位孔**一个 `CIRCLE`
 
 实测这块板（4 层、内层两层铺铜）：38 个网络、3 条电源线偏窄（VBUS/VBAT/VBAT_SW 都是 0.25 mm，1 A 需 0.302 mm）、1 处换层过孔缺地缝合、8 ms 出结果。
 
-通道：工具 `stm32_emc`（51 个）、路由 `/ecad/emc`（56 条）、面板「电路设计 → EMC」一行（注意条数、铺铜层、前四条问题）。
+通道：工具 `ecad_emc`（51 个）、路由 `/ecad/emc`（56 条）、面板「电路设计 → EMC」一行（注意条数、铺铜层、前四条问题）。
 
 教训：**能证的才报**——载流是算式，回流是几何；结温与辐射不在这份体检里，说清楚比给个假数字有用。
 
@@ -7689,7 +7711,7 @@ DXF 只写 R12 的 `ENTITIES`（`LINE` × 4 + 每个**定位孔**一个 `CIRCLE`
 
 口径要诚实：这些是**工程估算**（±10%），用于「该多宽」的初值。真要卡 ±5%，得让板厂按他们的压合做阻抗测试——所以文案里不写「满足 50 Ω」，只写「按这档叠层算」。
 
-通道：工具 `stm32_stackup`（50 个）、路由 `/ecad/stackup`（55 条，`spacing` 可调）、面板「电路设计 → 叠层」一行（叠层名、层数、现有线宽、四个目标线宽）。
+通道：工具 `ecad_stackup`（50 个）、路由 `/ecad/stackup`（55 条，`spacing` 可调）、面板「电路设计 → 叠层」一行（叠层名、层数、现有线宽、四个目标线宽）。
 
 教训：**叠层不是常数**——层数一变，同样 50 Ω 的线宽能从 0.36 mm 变成 1.2 mm；把叠层和线宽一起报，人才知道该改哪个。
 
@@ -7708,7 +7730,7 @@ DXF 只写 R12 的 `ENTITIES`（`LINE` × 4 + 每个**定位孔**一个 `CIRCLE`
 
 实测（tetris-handheld，41 个元件 / 15 行）：离线 0/15 有价；点一次「查价」12.7 s、取到 8 个编号的报价、10/15 行有价，元件成本 **$0.1195**；`C3030991`、`C2899882` 两个编号页面没给报价，按失败列出来。
 
-通道：工具 `stm32_bom`（49 个）、路由 `/ecad/bom`（54 条，`prices=1` 时联网）、面板「电路设计 → BOM」表（默认 14 行，合计与缺口写在旁边，按钮「查价」）。
+通道：工具 `ecad_bom`（49 个）、路由 `/ecad/bom`（54 条，`prices=1` 时联网）、面板「电路设计 → BOM」表（默认 14 行，合计与缺口写在旁边，按钮「查价」）。
 
 教训：**报价不是元数据**——手册可以长期缓存，价格必须带时间和来源；把两者混进同一个缓存目录，过期策略就无从谈起。
 
@@ -7741,17 +7763,17 @@ S153 把局部编辑接上了 IPC，但用起来有个前置动作：人得自�
 2. **再开**：连不上且有板子文件时，用 `pcbnew.exe <板>` 打开——detached + `stdio: "ignore"` + `unref()`，KiCad 是用户的应用，DSH 退出不该把它带走。板子默认取「本工程最近一次构建的 `.kicad_pcb`」（`findLatestKicadBuild`），也可 `boardFile` 显式给；
 3. **等就绪**：每 2 s 探一次，最多 90 s。冷启动实测 **52 s**（KiCad 起进程 + 加载板 + 起 IPC 服务），热启动几秒。超时不算「失败」的黑洞，而是给两条能执行的提示：「等了 N s 仍连不上」+「在 偏好设置 → 插件 勾选『启用 IPC API 服务器』，改完重启 KiCad」。
 
-接线：工具 `stm32_pcb_ipc` 增 `open`（默认 true，不想被打开传 false）、`boardFile`、`projectDir`；`/ecad/ipc?open=1&projectDir=…` 同样自动打开；面板按钮从「检查 KiCad」改成「连接 KiCad」，回包带上 `opened` 与 `notes`，直接显示「已用 pcbnew 打开 …，等 IPC 就绪… → IPC 已就绪（index.kicad_pcb，52 s）」。
+接线：工具 `ecad_pcb_ipc` 增 `open`（默认 true，不想被打开传 false）、`boardFile`、`projectDir`；`/ecad/ipc?open=1&projectDir=…` 同样自动打开；面板按钮从「检查 KiCad」改成「连接 KiCad」，回包带上 `opened` 与 `notes`，直接显示「已用 pcbnew 打开 …，等 IPC 就绪… → IPC 已就绪（index.kicad_pcb，52 s）」。
 
 端到端验证（真机、真 GUI）：关掉所有 pcbnew → `GET /ecad/ipc?open=1&projectDir=demo` → 200、`opened:true`、`boardName:"index.kicad_pcb"`、总耗时 53 s（含等待）。测试注入 `launcher` 与假 `probe`，覆盖「拼对 exe/板子/cwd」「板子不存在给人话」「第 3 次探测才成功」「一直连不上如实报超时」。
 
 ### 一百六十一、接 KiCad 的官方 IPC：局部编辑交给编辑器（S153）
 
-P1 的目标不是再写一个布线器，而是**不再独占板子**：`stm32_pcb_autoroute` 走的是「自己算一遍、写回文件」，人改过的东西会被下一次重建覆盖；官方 IPC 接口则是让编辑器自己在内存里改，撤销栈、DRC 标记、铺铜刷新都是它的。
+P1 的目标不是再写一个布线器，而是**不再独占板子**：`ecad_pcb_autoroute` 走的是「自己算一遍、写回文件」，人改过的东西会被下一次重建覆盖；官方 IPC 接口则是让编辑器自己在内存里改，撤销栈、DRC 标记、铺铜刷新都是它的。
 
 实现分两层：`src/engine/ecad/pcb/ipc-script.ts` 是一支 Python 脚本（协议全在这边，用 KiCad 自带的 `kipy`），`ipc.ts` 只做「找 Python → 写 payload → 跑脚本 → 解析一行 JSON」。信封沿用 P0 调研时的写法：`{ok, data}` / `{ok:false, error:{kind,message}}`，`kind ∈ FAILED_PRECONDITION | NOT_FOUND | INVALID_ARGUMENT | INTERNAL`。
 
-工具 `stm32_pcb_ipc`（第 48 个）七个动作：`status` 看板况、`inspect` 看元件与网络、`move` 按位号移动、`route` 按折线布一段、`via` 加过孔、`refill` 重铺铜、`save` 保存。**默认 `apply:false` 只回计划**；要真改必须 `apply:true` 且带 `expectBoard`，脚本会先比对当前活动文档名，对不上就拒绝——「改错板子」的代价太高，宁可多一个必填。
+工具 `ecad_pcb_ipc`（第 48 个）七个动作：`status` 看板况、`inspect` 看元件与网络、`move` 按位号移动、`route` 按折线布一段、`via` 加过孔、`refill` 重铺铜、`save` 保存。**默认 `apply:false` 只回计划**；要真改必须 `apply:true` 且带 `expectBoard`，脚本会先比对当前活动文档名，对不上就拒绝——「改错板子」的代价太高，宁可多一个必填。
 
 真机验证（本机 KiCad 10.0.7 开着用户的 `PCB1.kicad_pcb`）：`status` 回「10.0.7-16-g9394981f2e · 95 元件 / 630 走线 / 128 过孔 / 9 铺铜 / 102 网络」，耗时约 1 s；`expectBoard` 给错名字时被拦下（`INVALID_ARGUMENT`），`move` 的目标位号不存在时回 `NOT_FOUND`。
 
@@ -7776,7 +7798,7 @@ P1 的目标不是再写一个布线器，而是**不再独占板子**：`stm32_
 - 内层走线不画，但要**说出来**：该板 816 条 `segment` 里 626 条在 F/B、190 条在 `In1.Cu/In2.Cu`。`innerTracks` 单独计数，notes 写「内层有 N 条走线：预览只画顶层与底层」——不然人会以为板上只有这些线。
 - 旋转方向是实测出来的：KiCad 的 y 轴向下、`(at x y θ)` 的正角在屏幕上是逆时针，所以 `rotate(dx,dy,deg)` 用 `x' = dx·cos + dy·sin`、`y' = -dx·sin + dy·cos`。实测 J1 `(at 100 104 180)` 的 `pad(-9.75,0)` 落在 `(109.75,104)`，与 KiCad 视图一致。
 - 渲染（`src/engine/ecad/pcb/pcb-svg.ts`）：`viewBox` + `maxPx 720`，颜色全走宿主令牌——顶层 `state-business-primary`、底层 `state-success-primary`、板框 `label-secondary`、丝印 `label-tertiary`、过孔 `state-warn-primary`，深浅色主题自动跟随。矩形/圆角/椭圆焊盘按旋转后的多边形画，圆焊盘用 `<circle>`；边距 1.6 mm。
-- 接线：`GET /ecad/pcb`（层开关传 `0` 才隐藏、`refs=1` 才画位号）；工具 `stm32_pcb_render`（`layers: all|top|bottom`、`refs`、`saveAs`，不给 `saveAs` 只回计数）；面板「板图」区块——顶/底/焊盘/过孔/丝印/板框/位号 复选框 + 刷新 + 尺寸与计数摘要 + 内联 SVG。
+- 接线：`GET /ecad/pcb`（层开关传 `0` 才隐藏、`refs=1` 才画位号）；工具 `ecad_pcb_render`（`layers: all|top|bottom`、`refs`、`saveAs`，不给 `saveAs` 只回计数）；面板「板图」区块——顶/底/焊盘/过孔/丝印/板框/位号 复选框 + 刷新 + 尺寸与计数摘要 + 内联 SVG。
 - 两处容易忘的收口，都要加「新路径」才算真的接通：
   1. `handleWebApi` 的「GET 无 body」白名单是按路径列出来的，漏加会先被 405「这个接口只接受 POST」挡掉，看起来像路由没注册；
   2. **`WEB_API_PATHS` 才是 host 注册 handler 的依据**——`registerWebRoutes()` 只遍历这份清单注册，漏加就是浏览器里的「接口返回失败（HTTP 404）」，而直接调 `handleWebApi` 的测试完全发现不了。这一条是实测踩出来的：功能自测全过，页面上第一次点「板图」就是 404。
@@ -8813,7 +8835,7 @@ P1 的目标不是再写一个布线器，而是**不再独占板子**：`stm32_
   - `tsci build --kicad-project --svgs` 能一次产出 `circuit.json`、原理图/PCB 的 SVG 与真 KiCad 工程；但 Node 直接跑 `.tsx` 报 `Unknown file extension ".tsx"`，**必须用 KiCad 自带的 bun**（`<KiCad>/bin/bun.exe`）。
   - 五个社区的 KiCad MCP 都是 Python + KiCad IPC/GUI，要求编辑器正在运行；本插件是零运行期依赖的 TS 进程，直连 `kicad-cli` 更短、更可测，MCP 只留作「GUI 在环」的可选后端。
   - 真机 STEP 导出会因缺 3D 模型打印 `Could not add 3D model for <Ref>. File not found`，模型缺失不阻断导出——这属于「要报告，不要失败」。
-- 分层：`src/engine/ecad/toolchain.ts` 定位 KiCad 与 bun、拼 `KICAD10_3DMODEL_DIR` 等环境；`tsci.ts` 定义 `hardware/{circuit,kicad,libs,out}` 工作区、写最小 `package.json`、拼 `tsci build` 参数、找最近一次产物；`checks.ts` 跑 ERC/DRC 并收敛成 `rule/severity/message/items`，外加 STEP 导出；`src/tools/ecad.ts` 提供 `stm32_ecad_init` / `build` / `check` / `step` 四个工具。
+- 分层：`src/engine/ecad/toolchain.ts` 定位 KiCad 与 bun、拼 `KICAD10_3DMODEL_DIR` 等环境；`tsci.ts` 定义 `hardware/{circuit,kicad,libs,out}` 工作区、写最小 `package.json`、拼 `tsci build` 参数、找最近一次产物；`checks.ts` 跑 ERC/DRC 并收敛成 `rule/severity/message/items`，外加 STEP 导出；`src/tools/ecad.ts` 提供 `ecad_init` / `build` / `check` / `step` 四个工具。
 - 实测（`hardware/circuit` 下一个 5 元件样例）：构建 16 s 出 `dist/index/kicad/{index.kicad_sch,index.kicad_pcb}`；ERC 2 error（`pin_not_connected`）+ 6 warning；DRC 1 error（走线 0.15 mm 低于 0.2 mm 约束）+ 4 warning；STEP 50702 B / 507 ms。
 - 过程中修掉的自身缺陷：
   - **快照会过期**：`planEcadWorkspace()` 把 `initialized` 算在对象里，初始化之后立刻构建仍报「工作区还没初始化」；改成构建时现场看 `circuit/package.json`。
@@ -8833,9 +8855,9 @@ P1 的目标不是再写一个布线器，而是**不再独占板子**：`stm32_
   - `scanPcbFootprints()` 按括号深度找深度 2 的 `(footprint`，`nameAfterHead()` 容忍 head 与名字之间的换行、`matchParen()` 处理字符串与转义里的括号；`scanSchSymbols()` 只取 `(lib_symbols` 内深度 2 且名字含 `:` 的符号，并把块内名字改写成不带库前缀的单名（KiCad 库文件里的符号名就是单名）。
   - `exportEmbeddedLibraries()` 把封装写成 `hardware/libs/footprints/<lib>.pretty/<name>.kicad_mod`（头部换成 `(footprint "<name>" (version 20240108) (generator "dsh-stm32")`）、把符号按库聚合成 `hardware/libs/symbols/<lib>.kicad_sym`，再补齐工程目录里的 `fp-lib-table` / `sym-lib-table`；`mergeLibTable()` 保留用户已有条目，只追加缺的库。
   - 库表 URI 用 `${KIPRJMOD}/` + `relative(工程目录, 目标)`：产物在 `dist/<name>/kicad` 下，离 `hardware/libs` 隔着三层，写死 `../libs` 会指错。
-  - `stm32_ecad_check` 在跑 ERC/DRC **之前**先导出库表；否则报告里的「库不在配置中」是环境噪音，用户照着改会改错地方。
-  - 新增 `stm32_ecad_libs` 单独暴露这一步（汇总导出了几个库、补了哪张表），方便用户在 KiCad 里打开工程前先补齐。
-- 未命名网络：tscircuit 不给自动走线起名时，`.kicad_pcb` 里是 `.R1 > .pin1 to .C1 > .pin1`、`Net-(C1-Pad1)` 这类由引脚路径拼出来的名字。`findUnnamedNets()` 把它们挑出来（最多 20 条），`stm32_ecad_check` 的返回值与渲染都带上条数与修法（`<net name="VDD" />` + `trace net="VDD"`），不再让它们静默流过。
+  - `ecad_check` 在跑 ERC/DRC **之前**先导出库表；否则报告里的「库不在配置中」是环境噪音，用户照着改会改错地方。
+  - 新增 `ecad_libs` 单独暴露这一步（汇总导出了几个库、补了哪张表），方便用户在 KiCad 里打开工程前先补齐。
+- 未命名网络：tscircuit 不给自动走线起名时，`.kicad_pcb` 里是 `.R1 > .pin1 to .C1 > .pin1`、`Net-(C1-Pad1)` 这类由引脚路径拼出来的名字。`findUnnamedNets()` 把它们挑出来（最多 20 条），`ecad_check` 的返回值与渲染都带上条数与修法（`<net name="VDD" />` + `trace net="VDD"`），不再让它们静默流过。
 - 实测（同一块 5 元件样例板，导出库表前后各跑一次 `kicad-cli`）：
   - ERC：6 → 6 条，但类型从「2 `pin_not_connected` + 4 `endpoint_off_grid` + 2 `lib_symbol_issues`」变成「2 `pin_not_connected` + 4 `endpoint_off_grid`」——库相关的 2 条消失。
   - DRC：5 → 3 条，`lib_footprint_issues` 的 2 条消失，剩下 `track_width`（走线 0.15 mm 低于 0.2 mm）与 `text_height`；`unconnected_items` 与 `schematic_parity` 都是 0。
@@ -8848,16 +8870,16 @@ P1 的目标不是再写一个布线器，而是**不再独占板子**：`stm32_
 
 - 分工：面板不跑 `tsci build`、不跑 `kicad-cli`。构建要 15–40 秒、检查要几秒，放在按钮后面会让「看一眼状态」变成「等一个后台任务」；这些动作留在工具里，由模型在需要时显式触发，面板只回答「现在能不能构建、产物在哪、导出了什么」。
 - 数据面：新增 `GET /ecad`（路由 47 → 48），返回 `{workspace:{projectDir,root,circuitDir,kicadDir,libsDir,outDir}, initialized, installed, entries, latest:{ok,kicadDir,pcbFile,schematicFile}|{ok:false,error}, steps:[{name,bytes,mtimeMs}], layout}`。`initialized` 看 `circuit/package.json` 是否存在、`installed` 看 `circuit/node_modules/tscircuit`、`latest` 直接复用 `findLatestKicadBuild()`——与工具层同一套判据，不另写一份。
-- 面板：`useEcad(projectDir, 20000)` + `EcadPanel`，页签排在「原理图」之后。头部一行给「工作区已/未初始化 · 依赖已/未安装 · 最近构建 · STEP 数 · 只读」；四个路径逐行列出；按状态给唯一的下一条动作（`stm32_ecad_init` → 在该目录 `npm install` → 写 `.circuit.tsx` 后 `stm32_ecad_build`）；底部列入口文件与已导出的 STEP（带体积）。
+- 面板：`useEcad(projectDir, 20000)` + `EcadPanel`，页签排在「原理图」之后。头部一行给「工作区已/未初始化 · 依赖已/未安装 · 最近构建 · STEP 数 · 只读」；四个路径逐行列出；按状态给唯一的下一条动作（`ecad_init` → 在该目录 `npm install` → 写 `.circuit.tsx` 后 `ecad_build`）；底部列入口文件与已导出的 STEP（带体积）。
 - 取舍：没有状态就显示「工作区未初始化」，而不是先替用户建目录——初始化会写 `package.json`，属于用户的决定；STEP 列表只在 `hardware/out` 存在时读，读失败就当空列表（还没导出过是正常状态）。
-- 验证：`test/web-api-units.test.mjs` 的路由数断言 47 → 48，并加 `/ecad` 必须在表内的断言；`test/client-debug-units.test.mjs` 加 6 条（`useEcad`、`EcadPanel`、`ecad?projectDir=`、`tabButton("ecad", …)`、`tab === "ecad"`、`stm32_ecad_init` 提示）；全量 **83 个套件 / 1133 pass / 0 fail**，ACCEPTANCE OK，`test:size` 1994.7 KB / 309 文件 / 解包 15878.7 KB。
+- 验证：`test/web-api-units.test.mjs` 的路由数断言 47 → 48，并加 `/ecad` 必须在表内的断言；`test/client-debug-units.test.mjs` 加 6 条（`useEcad`、`EcadPanel`、`ecad?projectDir=`、`tabButton("ecad", …)`、`tab === "ecad"`、`ecad_init` 提示）；全量 **83 个套件 / 1133 pass / 0 fail**，ACCEPTANCE OK，`test:size` 1994.7 KB / 309 文件 / 解包 15878.7 KB。
 - 教训：**面板的第一职责是让人知道下一步做什么**。状态页把「为什么现在不能构建」写清楚（没初始化 / 没依赖 / 没入口），比给一个按不动的按钮有用。
 
 ### 一百零八、制造文件一次导出（S100）
 
 - 目标：板子画完，下一步是下单。Gerber、钻孔、贴片坐标、STEP 这四样是打样与贴片的最低要求，`kicad-cli` 每样都有子命令（`pcb export gerbers|drill|pos|step`），不需要插件自己写格式。
 - 实现 `src/engine/ecad/fabrication.ts` 的 `exportFabrication(subprocess, toolchain, pcbFile, outDir)`：顺序固定为 Gerber → 钻孔 → 坐标 → STEP，落点 `<out>/gerbers/`、`<out>/<board>-pos.csv`、`<out>/<board>.step`；每步失败只记提示、不删已产出的文件，`ok` 表示「命令都跑过且没有致命错误」，产物清单单独回。
-- 工具 `stm32_ecad_export`：面板不提供该动作，导出属于「要等几十秒、会写一堆文件」的操作，留在工具里由模型显式调用。
+- 工具 `ecad_export`：面板不提供该动作，导出属于「要等几十秒、会写一堆文件」的操作，留在工具里由模型显式调用。
 - 实测（同一块 5 元件样例板）：22 个 Gerber 文件、1 个钻孔文件、`index-pos.csv`、STEP 50702 B，全流程 2–3 s。
 - 踩到的坑：探针的假 `subprocess.spawn` 第一版写成 `async`，`runCapture` 当成同步返回 ProcessHandle，`await undefined.done` 抛错被吞成 `spawnError`，表现为「kicad-cli 执行失败」而输出为空；假实现必须是同步返回句柄、`done` 才是 Promise。
 - 验证：`test/ecad-units.test.mjs` 增 2 条（四步顺序与产物统计、无板子时给人话且不跑命令），全量 **83 个套件 / 1135 pass / 0 fail**，ACCEPTANCE OK，`test:size` 1997.0 KB / 310 文件 / 解包 15887.4 KB。
@@ -8946,7 +8968,7 @@ P1 的目标不是再写一个布线器，而是**不再独占板子**：`stm32_
 - 为什么不引压缩库：插件至今零运行期依赖，为一个打包功能塞进 `archiver`/`adm-zip`（含若干传递依赖）会让「装在 DSH 里就能用」这个前提变脆。zip 的 STORE 模式（不压缩）只有三段结构——本地文件头、中央目录、结尾记录，字段固定，自己写一百多行就能过 `unzip -t`。
 - 实现 `src/engine/ecad/zip.ts`：`createZip(entries, now?)` 写本地头（`0x04034b50`）、中央目录（`0x02014b50`）、结尾（`0x06054b50`），UTF-8 名走标志位 `0x0800`，CRC32 查表；`listZipEntries(buffer)` 反向读回条目名与大小，作为自检。
 - 实现 `src/engine/ecad/package.ts`：`PACKAGE_SKIP_DIRS` 跳过 `node_modules`、`dist`、`.history`、`.git`、`__pycache__`、`.hq`，文件级再跳过 `*.zip` 与 `*.kicad_prl`（这些要么可重建、要么是本机界面状态）；单文件 >60 MB、总量 >240 MB 直接报错，不生成半成品；`packageHardware()` 在包里追加一份 `README.md`（写明目录结构、哪些是生成物），产物落 `hardware/out/<name>-hardware-<时间戳>.zip`；`verifyPackage()` 打完立刻读回条目数。
-- 工具与面板：`stm32_ecad_package`；`POST /ecad/action` 的 `package` 动作（不要求先有构建产物），面板按钮「打包交付」，结果显示路径、体积、文件数与跳过清单。
+- 工具与面板：`ecad_package`；`POST /ecad/action` 的 `package` 动作（不要求先有构建产物），面板按钮「打包交付」，结果显示路径、体积、文件数与跳过清单。
 - 实测（D_NFC 硬件目录）：6,625,883 B、61 个文件，跳过 `.history/`、`.hq/`、`*.kicad_prl` 与 `D_NFC-backups/*.zip`；`verifyPackage` 61/61 一致；MSYS `unzip -t` 报 `No errors detected`——外部工具认这个格式，才敢说「能交付」。
 - 打包**不需要** KiCad 与 tscircuit：`POST /ecad/action` 里 `package` 分支必须放在工具链探测之前，否则没装 KiCad 的机器（CI、只做交付的电脑）连包都打不了，还会得到 409 这种与打包无关的错误。
 - 教训：**交付物要能被外部工具验证**。自己写的 zip 只靠自己的读回函数自检，等于自己给自己判卷；`unzip -t` 通过才算数。
@@ -8972,7 +8994,7 @@ P1 的目标不是再写一个布线器，而是**不再独占板子**：`stm32_
 - 做法：`src/engine/ecad/dfm.ts` 定义 `JLC_STANDARD`（线宽与间距 0.2 mm、孔径 0.3 mm、环宽 0.13 mm、丝印字高 0.8 mm、板边 0.3 mm），`renderDru()` 输出 KiCad 自定义规则，`writeDru()` 在构建成功后写进 `<工程>.kicad_dru`；`kicad-cli pcb drc` 从此按打板判据报。
 - 成本：`readBoardFacts()` 从 `.kicad_pcb` 读板框（`Edge.Cuts` 上的 `gr_rect/gr_line/gr_arc/gr_poly`）、层数、最细走线与最小孔径；`estimateCost()` 给出 5 片打样的估算价与计价依据，尺寸、层数、细线、小孔、打样片数都单列说明。
 - 板框解析踩了两次：先按行正则匹配 `(layer "Edge.Cuts")`，而 tscircuit 产出的 KiCad 10 写的是**不带引号的 `(layer Edge.Cuts)`，且 `gr_line` 头单独一行**；改成「按括号配对取出每个 `gr_*` 块，再看块里有没有层名」后成立，实测样例板 8.42×4.64 mm。
-- 输出：`stm32_ecad_check` 增 `dfm`（尺寸、层数、最细走线、最小孔径、成本、加价项、findings 与 `druFile`），面板结果区多一行「板 … mm · 最细走线 … · 打样约 … 元」。
+- 输出：`ecad_check` 增 `dfm`（尺寸、层数、最细走线、最小孔径、成本、加价项、findings 与 `druFile`），面板结果区多一行「板 … mm · 最细走线 … · 打样约 … 元」。
 - 技能文本同步：新增「## 一、方案先行」七项（功能边界、选型、原理图、PCB 与成本、程序、验证、风险备选）与「## 七、可制造性与成本（嘉立创常规工艺）」，并要求报成本时给区间与口径。
 - 验证：`test/ecad-units.test.mjs` 增 3 条（规则文件内容与写入、板子事实解析含不带引号的层名、细线/小孔报 error 且成本随尺寸与层数上升）；全量 **83 套件 / 1148 pass / 0 fail**；ACCEPTANCE OK；`test:size` 2023.9 KB / 313 文件 / 15974.5 KB。
 - 教训：**判据要写进工程，而不是写在提示里**。把嘉立创工艺落成 `.kicad_dru` 之后，「能不能打」和「要花多少钱」由同一条链路回答，不必再让用户在两套标准之间对照。
@@ -9091,7 +9113,7 @@ P1 的目标不是再写一个布线器，而是**不再独占板子**：`stm32_
 ### 一百二十八、构建后自动补手册，面板看得到缺口（S120）
 
 - 触发点收敛成一条判据：`circuit/*.tsx` 里出现 `footprint="jlcpcb:C…"` 的器件，就该有手册。`projectJlcpcbCodes()` 是唯一实现，工具、面板、构建后钩子都调它，不各写一份。
-- `stm32_ecad_build` 成功后再跑 `ensureProjectDatasheets()`：串行（同域限速在 store 里）、失败只记 notes、不阻断构建；成功时 notes 写「数据手册：N 份已在缓存，本次新抓 M 份」。放在构建成功之后而不是之前：构建失败时没人关心手册。
+- `ecad_build` 成功后再跑 `ensureProjectDatasheets()`：串行（同域限速在 store 里）、失败只记 notes、不阻断构建；成功时 notes 写「数据手册：N 份已在缓存，本次新抓 M 份」。放在构建成功之后而不是之前：构建失败时没人关心手册。
 - `GET /ecad` 增 `datasheets: {codes, cached, missing}`（只读本地，不联网）；`/ecad/action` 增 `datasheets` 动作（放在 KiCad 工具链探测之前——补手册只需要网络与源码，不该被「没装 KiCad」挡住，同 S107 的 package 教训）。动作名白名单从六个变七个。
 - 面板：头部多一行「手册 2/3」（缺的标黄），缺口时正文写「缺数据手册 N 份（C…、C…）：点「补手册」；失败就手工导入 PDF」，按钮行加「补手册」。
 - 验证：`test/web-api-units.test.mjs` 增「datasheets 在没有器件时也认这个动作」（200、`files: 0`、notes 含「本工程 0 个立创器件」），动作名用例更名「只认七个」；`test/client-debug-units.test.mjs` 增面板断言（`dsMissing`、`["datasheets", "补手册"]`、`ecad.datasheets`）。全量 **88 套件 / 1171 pass / 0 fail**，ACCEPTANCE OK，包体 2059.2 KB / 325 文件 / 解包 16092.7 KB。
@@ -9354,7 +9376,7 @@ v0.1.7（2026-11-12）之后仓库里积了 100 个提交、S1–S89 一整条�
   | 短接 | 0 | 5 | **0** |
   | 耗时 | — | 数十秒 | 146 秒 |
   - 剩下的 128 条是封装/丝印级别（`lib_footprint_issues` 45、`text_height` 52、`silk_*` 30、`via_dangling` 1），与布线无关，属于 tscircuit 封装与丝印规范的账。
-- 交付面：`stm32_pcb_autoroute`（默认 `dryRun` 只出计划）、`krt.ts`（运行时定位/版本/日志解析/连通性检查）、面板沿用电路设计页。
+- 交付面：`ecad_pcb_autoroute`（默认 `dryRun` 只出计划）、`krt.ts`（运行时定位/版本/日志解析/连通性检查）、面板沿用电路设计页。
 - 教训：**该换零件时换零件**。同样的「短接归零」我们花了两个阶段（S143、S144）还没做到，换成一个成熟引擎后一次成功；自己的价值应该留在「集成、判据、报告与面板」上。
 
 ### 一百五十二、布线器的两条硬约束：终点必须在焊盘层、整网要么全留要么全丢（S144）
@@ -9395,7 +9417,7 @@ v0.1.7（2026-11-12）之后仓库里积了 100 个提交、S1–S89 一整条�
 - 起终点周围清一小片「逃逸孔」：相邻焊盘按线宽+间距膨胀后会连成墙，不清出一片，任何路径都出不去。
 - 路径简化只保留方向变化点：第一版按「坐标相同」判断共线，斜线段会被拆成 60 段。
 - 真机（`tetris-handheld` 41 元件 / 386 焊盘）：GND 布出 37 段、VBUS 布出 35 段，未连接 108 → 92。
-- **但仍不安全**：DRC 62 条里 14 条 `shorting_items`、14 条 `clearance`、29 条 `solder_mask_bridge`。0.5 mm 栅格对 0.3–0.5 mm 焊盘太粗，逃逸孔又会把别的网络的障碍擦掉。所以工具默认仍是**预览**，`apply: true` 才写盘，并在提示里要求写完立刻跑 `stm32_ecad_check`。
+- **但仍不安全**：DRC 62 条里 14 条 `shorting_items`、14 条 `clearance`、29 条 `solder_mask_bridge`。0.5 mm 栅格对 0.3–0.5 mm 焊盘太粗，逃逸孔又会把别的网络的障碍擦掉。所以工具默认仍是**预览**，`apply: true` 才写盘，并在提示里要求写完立刻跑 `ecad_check`。
 - 另外修掉一个真 bug：放置把坐标当「板子左上角为 0」用，而这块板的板框原点在 (69, 48)，结果 41 个元件全落在板外；现在先读 `Edge.Cuts` 的外接矩形，再用它当板尺寸并平移。这条是布线器「所有格都是障碍」时才暴露出来的——布线失败反过来验证了放置。
 - 下一步：栅格降到 0.25 mm、膨胀量按「对角线半径」算、逃逸孔只清自己网络的焊盘、加过孔与 B.Cu 通道。
 
@@ -9416,7 +9438,7 @@ v0.1.7（2026-11-12）之后仓库里积了 100 个提交、S1–S89 一整条�
 - `src/engine/ecad/pcb/apply.ts` 只生成一段 python：按位号 `SetPosition`/`SetOrientationDegrees`，按需 `Remove` 旧走线，`SaveBoard` 存盘；坐标与板文件走 argv 的 JSON，脚本里不写死路径。
 - 真机（`tetris-handheld` 的板子副本）：41 个元件全部搬到位、`missing` 0、清掉 888 条旧走线（重新放置后它们指向旧位置，留着只会误导 DRC 与渲染）。
 - 坑：结果**不能靠 stdout**。`pcbnew` 的 `Remove` 会往 stdout 打一堆 `swig/python detected a memory leak` 警告，`print` 的 JSON 被冲掉、`execFileSync` 里表现为「脚本成功但读不到结果」。改成写到 argv[2] 指定的结果文件，工具读文件。
-- 工具 `stm32_pcb_place`：`projectDir? / boardFile? / keepTracks?`；写盘前先存 `<板>.bak`；`missing` 非空时提示「构建产物与 circuit.json 不同步，重跑构建」。
+- 工具 `ecad_pcb_place`：`projectDir? / boardFile? / keepTracks?`；写盘前先存 `<板>.bak`；`missing` 非空时提示「构建产物与 circuit.json 不同步，重跑构建」。
 - 测试：`test/pcb-units.test.mjs` 增 2 条——脚本含 `SetPosition`/`GetTracks`/结果写文件且不含 `print(`；`parseApplyOutput` 认 JSON、拒非 JSON；`keepTracks` 时不进清理分支。
 - 取舍：**保留 `.bak`、不吞异常**。放错位置比放不下更糟，所以每次改板都留回退点，失败时把 python 的 stderr 尾部原样给出。
 
@@ -9447,7 +9469,7 @@ v0.1.7（2026-11-12）之后仓库里积了 100 个提交、S1–S89 一整条�
   - `ensureEcadRuntime()` 三种模式：`auto` 真跑 `npm install`、`ask` 只回「缺什么、怎么装」、`off` 一律不装；默认 `ask`——730 MB 的下载不能藏在一次点击里。
   - `linkRuntimeIntoProject()` 用 Windows 目录联接（`fs.symlinkSync(target, path, "junction")`，不需要管理员权限）把运行时挂成工程的 `hardware/circuit/node_modules`：ESM 解析要求 `node_modules` 出现在工程树里，联接让它「看起来像」本地安装，磁盘只占一份。
   - 第一版把联接指向运行时**根目录**（`~/.dsh-stm32/ecad-runtime`），于是工程里的 `node_modules/tscircuit` 根本不存在——运行时自己还有一层 `node_modules/`。联接必须指向 `runtime/node_modules`；真机表现为「联接建成了、构建仍报依赖未安装」，靠 `realpath + readdir` 才看清。
-  - `ensureProjectRuntime()` 是构建前的唯一入口：工程内已装就用工程的，否则确保运行时并建联接。`stm32_ecad_build` / `stm32_ecad_design` 都先走它，缺依赖时给的是「怎么装」而不是 bun 的半路报错。
+  - `ensureProjectRuntime()` 是构建前的唯一入口：工程内已装就用工程的，否则确保运行时并建联接。`ecad_build` / `ecad_design` 都先走它，缺依赖时给的是「怎么装」而不是 bun 的半路报错。
 - 回合末自动构建（`src/engine/ecad/autobuild.ts`）：
   - 判脏：`circuit/**/*.circuit.tsx` 与 `libs/**/*.kicad_mod|sym` 的最新 mtime 与 `kicad/**/*.kicad_pcb|sch` 比；产物缺失也算脏。
   - 三条约束：每回合最多一次（`lastTurn`）、两次之间至少 60 s（`AUTO_BUILD_MIN_INTERVAL_MS`）、只跑「构建 + 导库 + ERC/DRC + DFM」不导出成品（`runEcadDesign({ artifacts: false })`）——导出是一次性交付动作，留在按钮里。
@@ -9481,7 +9503,7 @@ P2 提交时我写的是「完整性成立、可制造性不成立」，S254 把
 
 - 用户反馈的原话：「构建也自动吧，焊盘合并默认开，同时把原理图侧缺的也补上。」
 - 构建自动：面板打开「电路设计」时，若依赖已装（`installed`）但没有可用产物（`latest.ok` 非真），自动触发一次 `build`。用 `autoTried` 标记保证一个面板实例只自动跑一次——否则每次轮询失败都会重试，把用户机器当构建农场。
-- 焊盘默认合并：`stm32_ecad_design` 与 `/ecad/action` 的 `design` 分支从「显式 true 才合并」改为「默认合并、传 `false` 才关」。`stm32_ecad_build` 保持原语义（显式 true），因为单步构建要可控。
+- 焊盘默认合并：`ecad_design` 与 `/ecad/action` 的 `design` 分支从「显式 true 才合并」改为「默认合并、传 `false` 才关」。`ecad_build` 保持原语义（显式 true），因为单步构建要可控。
 - 原理图侧：新增 `runSchematicReview()`（`src/engine/schematic/review.ts`）三步——读图（元件、网络、主控）、规则检查（复用 `checkSchematic`）、配置草案（型号从 `.ioc` 的 `Mcu.Name` 或符号 Value 取，再走 `draftIoc` 与软件模拟退路），最后汇总「需要人决策」的脚。`ok = errors === 0`，与一键设计同一口径：**跑通不算过，检查干净才算过**。
 - 实测用户工程：读图 41 个元件 / 125 个网络、规则检查 2 错误 / 23 警告、配置草案 47 个脚全部待确认——因为该板的网络名是 `N$xx`、`U1_PA0` 这类自动名，没有协议含义，草案不敢猜，这是正确结论而不是失败。
 - 取舍：草案不自动写盘。`ecad_sch_to_ioc` 出的仍是草案，落盘要走 `stm32_ioc_plan` 的事务，这一点在 S113 就定下了。
@@ -9491,7 +9513,7 @@ P2 提交时我写的是「完整性成立、可制造性不成立」，S254 把
 
 - 背景：功能都有，但分散在七个按钮里，人得逐个点、逐个看，才算「画完一块板」。用户的原话是「理想情况应该是画 pcb 时自动把与 pcb 有关的动作都做了，而不是好多还需要人来问」。
 - 实现 `src/engine/ecad/design.ts` 的 `runEcadDesign()`：预检 → 构建（内部已含封装名归一化、立创封装固化、设计规则落盘）→ 合并焊盘（可选）→ 导库 → ERC → DRC → 可制造性与成本 → STEP → Gerber/钻孔/坐标，每步记 `{step, ok, detail, ms}`。
-- 工具 `stm32_ecad_design`（第 41 个）；Web `/ecad/action` 的动作白名单加到八个（`design`）；面板首位按钮「一键设计」，结果区逐行显示 `OK/FAIL + 步骤 + 说明 + 毫秒`。
+- 工具 `ecad_design`（第 41 个）；Web `/ecad/action` 的动作白名单加到八个（`design`）；面板首位按钮「一键设计」，结果区逐行显示 `OK/FAIL + 步骤 + 说明 + 毫秒`。
 - 判据调整：整体 `ok` 要求「步骤全部跑通 **且** ERC/DRC 零错误」——只跑通但检查出问题不算设计通过；`error` 写「ERC/DRC 共 N 条错误」。
 - 真机（demo 工程，2 元件板）：预检 2 ms → 构建 8 s → 导库 5 ms → ERC 3.6 s（2 错误 / 6 警告）→ DRC 3.8 s（0 错误 / 4 警告）→ 可制造性 2 ms（20.0×15.0 mm、2 层、最细走线 0.25 mm、打样约 30 元）→ STEP 0.4 s（94 KB，模型缺 0）→ 制造文件 1.9 s（Gerber 22、钻孔 1、坐标有），全程约 17 s。
 - 新增用例：web-api 动作名改「八个」并在白名单断言里加 `design`；client 断言「有『一键设计』按钮」与「渲染 outcome.steps」。
@@ -9546,7 +9568,7 @@ P2 提交时我写的是「完整性成立、可制造性不成立」，S254 把
 - 实验一（对象注入）：把同坐标焊盘并成 `A1,B12` 的单焊盘对象，用 `footprint={obj}` 传给 `<connector>` 与 `<chip>`。**两个元件都得到 0 个 port**——tscuit 的 port 是按封装引脚数生成的，对象注入不产生 port，`<trace from=".J1 > .pin1" />` 直接报 `Could not find port for selector`。此路不通。
 - 实验二（同网络再布线）：把成对脚（1/16、2/15）都接到同一网络，并在 `<board>` 上关掉摆放检查（`placementDrcChecksDisabled`）。布线器仍报 `Routes contain a junction or endpoint that cannot select a unique PCB port`——它是按 pcb_port 选唯一焊盘的，同坐标两个 port 无论网络是否相同都选不出。
 - 实验三（导出后合并）：在 `.kicad_pcb` 里把同封装内、坐标与尺寸相同、**网络也相同**的焊盘改名成 `(pad "1,16" …)` 并删掉重复块。KiCad 接受这种多编号焊盘，`kicad-cli pcb drc` 不再报「间距 0」，未连接项 0；剩下的 22 条违规全是 tscircuit 默认走线/孔径参数，与合并无关。
-- 结论：能合并，但只能在导出后。工具 `stm32_ecad_build` 新增 `mergePads=true`，在这一步做合并；网络不同的焊盘**拒绝合并**并写进 notes——那是网表本身的冲突，合并只会把它藏起来。
+- 结论：能合并，但只能在导出后。工具 `ecad_build` 新增 `mergePads=true`，在这一步做合并；网络不同的焊盘**拒绝合并**并写进 notes——那是网表本身的冲突，合并只会把它藏起来。
 - 用法建议：双触点封装先把成对的脚接到同一网络（或都留空），再 `mergePads=true`；否则工具会告诉你「未合并：2/15——同坐标焊盘的网络不同」。
 - 教训：**同一个问题在不同层有不同的解**。布线器的限制在 tscircuit 层解不掉（它没有「一个焊盘多编号」的概念），但在 KiCad 文件层是合法结构，于是把修复点放到导出之后，而不是硬改上游。
 
@@ -9555,7 +9577,7 @@ P2 提交时我写的是「完整性成立、可制造性不成立」，S254 把
 - 现象：16P USB-C（KiCad 官方 `Connector_USB/USB_C_Receptacle_HRO_TYPE-C-31-M-12`）把 A/B 两排触点拆成同坐标的两个脚（实测 `A1/B12`、`A4/B9`、`A9/B4`、`A12/B1` 四组，坐标 `-3.25,-4.04` 等）。tscircuit 的自动布线器无法把同坐标的两个 port 归到唯一焊盘，抛 `Routes contain a junction or endpoint that cannot select a unique PCB port` 后**整板放弃布线**；再加上「同坐标焊盘间距 0 mm」触发的摆放检查，构建直接失败。作者看到的是「112 个焊盘未连、29 条走线缺失」，实际一条线都没布。
 - 为什么改本地库没用：`footprint="kicad:Lib/Name"` 是 tscircuit 的远端取件语法，按 `https://kicad-mod-cache.tscircuit.com/<Lib>/<Name>.kicad_mod` 拉，不读工程的 `fp-lib-table`，也不看 `hardware/libs`。
 - 实现 `src/engine/ecad/padprecheck.ts`：`collectKicadFootprintRefs(tsx)`、`parseKicadModPads(text)`（只取脚号与 `(at x y)`）、`coincidentGroups(pads, 0.01)`（按 0.01 mm 网格分桶，只返回 ≥2 脚的组）、`precheckFootprints(tsxFile, {fetchImpl, cacheDir})`（封装落 `~/.dsh-stm32/kicad-mod-cache/<sha1>.kicad_mod`；单个取不到只记 note，不阻断）。
-- 构建降级：`runTsciBuild({ routingDisabled: true })` 追加 `--routing-disabled` 与 `--ignore-placement-drc`——前者跳过布线、后者忽略「同坐标焊盘间距 0」这种封装物理结构带来的摆放告警；notes 写明「布线需在 KiCad 里手工完成」。`stm32_ecad_build` 先预检、命中再降级，预检 notes 一并回给用户。
+- 构建降级：`runTsciBuild({ routingDisabled: true })` 追加 `--routing-disabled` 与 `--ignore-placement-drc`——前者跳过布线、后者忽略「同坐标焊盘间距 0」这种封装物理结构带来的摆放告警；notes 写明「布线需在 KiCad 里手工完成」。`ecad_build` 先预检、命中再降级，预检 notes 一并回给用户。
 - 实测（`C:/Users/Admin/AppData/Local/Temp/usbc-e2e`）：预检出上述四组；不加参数时构建失败于 `Pads J1.pin1 and J1.pin16 are too close (clearance: 0mm, minimum: 0.1mm)`；加两个参数后 `ok:true`，`dist/index/kicad/` 里原理图、PCB、`fp-lib-table`、`index.kicad_dru` 齐全。
 - 取舍：不自动生成「合并焊盘」封装——那要改 `footprint` 传对象（`pads[].name` 允许多编号），并用一次实验证明布线器认；在证明之前，降级比伪造一张「看起来自动布好、实际没连」的板更可靠。
 - 教训：**布线器抛异常时，它已经回滚了整板**；报告里的「未连数量」是回滚后的状态，不是设计缺陷的数量。判断一块板真没连，看 `unconnected_items`，不看焊盘计数。

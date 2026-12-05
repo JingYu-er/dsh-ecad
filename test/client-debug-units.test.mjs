@@ -174,7 +174,7 @@ test("电路设计页签：读 /ecad 并给出下一步动作（S99）", () => {
   assert.equal(source.includes('callApi("GET", "ecad?projectDir="'), true);
   assert.equal(source.includes('navItem("ecad", DEBUG_LABELS.ecad)'), true);
   assert.equal(source.includes('tab === "ecad"'), true);
-  assert.match(source, /stm32_ecad_init/u);
+  assert.match(source, /ecad_init/u);
   assert.match(source, /ecad\/action/u);
   assert.match(source, /const runAction/u);
 });
@@ -307,7 +307,7 @@ test("电路设计页能看板图：按层开关请求 /ecad/pcb，SVG 内联渲
   assert.ok(source.includes("function TailWatcher(props)"), "观察器只记状态、渲染 null");
   assert.ok(source.includes("function TailCard(props)"), "卡片本体要存在");
   assert.ok(source.includes('"conversation.session.header.actions"'), "观察器挂在会话头部槽位");
-  assert.ok(source.includes("stm32_ecad_design: \"一键设计\""), "卡片要认识硬件侧的长任务工具");
+  assert.ok(source.includes("ecad_design: \"一键设计\""), "卡片要认识硬件侧的长任务工具");
   assert.ok(source.includes("连接 KiCad"), "面板要能手动探一次 IPC 连接");
   assert.ok(source.includes('"ecad/ipc?open=1"'), "连不上时请求带 open=1，让插件自己把 KiCad 打开");
   assert.ok(source.includes("reply.value.ipc"), "callApi 已经把回包包进 value，读 ipc 必须先解包");
@@ -415,7 +415,7 @@ test("电路设计页能看布局体检：去耦/晶振/接口三类问题都在
   assert.ok(source.includes("function useLayoutCheck("), "要有 useLayoutCheck");
   assert.ok(source.includes("ecad/layout-check?projectDir="), "要打布局体检接口");
   assert.ok(source.includes("\"布局体检\""), "面板要有「布局体检」");
-  assert.ok(source.includes("stm32_pcb_layout"), "超出时要指向工具");
+  assert.ok(source.includes("ecad_pcb_layout"), "超出时要指向工具");
   assert.ok(source.indexOf("function useLayoutCheck(") < source.indexOf("function EcadPanel("), "hook 要定义在面板之前");
 });
 

@@ -300,7 +300,7 @@ function evaluateGate(projectDir: string, schematicFile: string, pcbFile: string
       id: "hand.part-not-in-build",
       severity: "warning",
       message: "手绘层多了元件：" + hand.partsOnlyInHand.slice(0, 8).join("、") + (hand.partsOnlyInHand.length > 8 ? " 等" : ""),
-      fix: "这些元件只在 hardware/schematic 里：要么用 stm32_sch_import 把它们吸收回 circuit.tsx，要么明确手绘层就是最终图纸",
+      fix: "这些元件只在 hardware/schematic 里：要么用 ecad_sch_import 把它们吸收回 circuit.tsx，要么明确手绘层就是最终图纸",
     });
   }
   if (hand.pinsChanged.length > 0) {

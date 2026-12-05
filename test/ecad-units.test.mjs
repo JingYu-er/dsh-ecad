@@ -194,7 +194,7 @@ test("工具层：没有 hardware/ 时初始化落到 <工程>/hardware，而不
       subprocess: fakeSubprocess(),
       get: () => undefined,
     });
-    const def = defs.get("stm32_ecad_init");
+    const def = defs.get("ecad_init");
     assert.ok(def !== undefined);
     const value = await def.execute({ projectDir: project }, { signal: new AbortController().signal });
     assert.equal(value.ok, true);
@@ -222,7 +222,7 @@ test("初始化：建四个目录与最小 package.json，重复调用幂等", (
   }
 });
 
-test("构建：没初始化时提示先跑 stm32_ecad_init", async () => {
+test("构建：没初始化时提示先跑 ecad_init", async () => {
   const project = tempDir("ecad-build-");
   try {
     const located = locateEcadToolchain({ DSH_ECAD_KICAD_ROOT: fakeKicadRoot() });
@@ -233,7 +233,7 @@ test("构建：没初始化时提示先跑 stm32_ecad_init", async () => {
       workspace,
     });
     assert.equal(built.ok, false);
-    assert.match(built.error, /stm32_ecad_init/u);
+    assert.match(built.error, /ecad_init/u);
   } finally {
     rmSync(project, { recursive: true, force: true });
   }
@@ -370,7 +370,7 @@ test("产物：没有构建结果时给下一步动作，不返回空路径", ()
     const workspace = planEcadWorkspace(project, "");
     const latest = findLatestKicadBuild(workspace);
     assert.equal(latest.ok, false);
-    assert.match(latest.error, /stm32_ecad_build/u);
+    assert.match(latest.error, /ecad_build/u);
   } finally {
     rmSync(project, { recursive: true, force: true });
   }
@@ -1362,7 +1362,7 @@ test("板图：解析 .kicad_pcb 出焊盘/走线/过孔/板框与内层说明�
   assert.match(missing.error, /读不到|找不到/u);
 });
 
-test("工具 stm32_pcb_render：给临时板出 SVG，saveAs 才落盘（S151）", async () => {
+test("工具 ecad_pcb_render：给临时板出 SVG，saveAs 才落盘（S151）", async () => {
   const dir = tempDir("ecad-pcb-render-");
   try {
     const kicad = join(dir, "hardware", "kicad");
@@ -1377,7 +1377,7 @@ test("工具 stm32_pcb_render：给临时板出 SVG，saveAs 才落盘（S151）
       },
     };
     registerPcbTools(ctx);
-    const tool = tools.get("stm32_pcb_render");
+    const tool = tools.get("ecad_pcb_render");
     assert.ok(tool !== undefined, "工具应当注册");
 
     const dry = await tool.execute({ projectDir: dir }, { signal: new AbortController().signal });
@@ -1476,8 +1476,8 @@ test("需求文档：事实从工程里读，已有文件不覆盖，force 才�
       },
     };
     registerPcbTools(ctx);
-    const tool = tools.get("stm32_brief");
-    assert.ok(tool !== undefined, "stm32_brief 应当注册");
+    const tool = tools.get("ecad_brief");
+    assert.ok(tool !== undefined, "ecad_brief 应当注册");
     const dry = await tool.execute({ projectDir: dir, format: "brief" }, { signal: new AbortController().signal });
     assert.equal(dry.ok, true, dry.error);
     assert.equal(dry.mcu, "STM32F103C8T6（LQFP48）");
@@ -1526,8 +1526,8 @@ test("电源预算：只合计你填的电流，按名字估的另计，未填�
       },
     };
     registerPcbTools(ctx);
-    const tool = tools.get("stm32_power");
-    assert.ok(tool !== undefined, "stm32_power 应当注册");
+    const tool = tools.get("ecad_power");
+    assert.ok(tool !== undefined, "ecad_power 应当注册");
     const out = await tool.execute({ projectDir: dir, boardFile: "board.kicad_pcb", currents: [{ net: "V3V3", currentA: 0.25 }] }, { signal: new AbortController().signal });
     assert.equal(out.ok, true, out.error);
     assert.equal(out.rails.find((item) => item.net === "V3V3").known, true);

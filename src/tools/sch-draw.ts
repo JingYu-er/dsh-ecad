@@ -32,8 +32,8 @@ import {
   planHandSync,
 } from "../engine/ecad/pcb/hand-sync.js";
 
-export const SCH_DRAW_TOOL = "stm32_sch_draw";
-export const SCH_SYNC_TOOL = "stm32_sch_sync";
+export const SCH_DRAW_TOOL = "ecad_sch_draw";
+export const SCH_SYNC_TOOL = "ecad_sch_sync";
 
 interface DrawArgs {
   projectDir?: string;
@@ -208,7 +208,7 @@ export function registerSchDrawTools(ctx: DshContext): void {
         if (!latest.ok) {
           return {
             ok: false,
-            error: "还没有构建产物，无法拷底图：先跑一次 stm32_ecad_build",
+            error: "还没有构建产物，无法拷底图：先跑一次 ecad_build",
             sheet,
             seeded: false,
             applied: 0,

@@ -92,6 +92,12 @@ export function withToolEvents(definition: ToolDefinition): ToolDefinition {
 }
 
 /**
+ * 记进事件流的前缀。S276 把本仓库的工具从 `stm32_` 改名成 `ecad_` 之后，
+ * 只认旧前缀会让面板一条事件都收不到；两个前缀都留，面板里旧历史也还能显示。
+ */
+const TOOL_EVENT_PREFIXES = ["ecad_", "stm32_"];
+
+/**
  * 返回一个只替换了 `tools` 的 ctx 代理，供 apply 里注册工具使用。
  *
  * 参数：deps 由调用方传 `{}`，留给后续按工具过滤/采样用。
@@ -100,7 +106,7 @@ export function instrumentContext(
   ctx: DshContext,
   options: { include?: (name: string) => boolean } = {},
 ): DshContext {
-  const include = options.include ?? ((name: string) => name.startsWith("stm32_"));
+  const include = options.include ?? ((name: string) => TOOL_EVENT_PREFIXES.some((prefix) => name.startsWith(prefix)));
   const tools: ToolsService = {
     register(tool: ToolDefinition): () => void {
       return ctx.tools.register(include(tool.name) ? withToolEvents(tool) : tool);

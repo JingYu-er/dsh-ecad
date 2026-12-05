@@ -190,7 +190,7 @@ export async function runTsciBuild(request: TsciBuildRequest): Promise<TsciBuild
 
   if (toolchain.bun === "") return fail("没找到 bun：它随 KiCad 一起安装，或用 DSH_ECAD_BUN 指定");
   if (!existsSync(join(workspace.circuitDir, "package.json"))) {
-    return fail("ECAD 工作区还没初始化：先运行 stm32_ecad_init 生成 " + workspace.circuitDir);
+    return fail("ECAD 工作区还没初始化：先运行 ecad_init 生成 " + workspace.circuitDir);
   }
   const cli = join(workspace.circuitDir, "node_modules", "tscircuit", "cli.mjs");
   if (!existsSync(cli)) {
@@ -394,7 +394,7 @@ export function findLatestKicadBuild(workspace: EcadWorkspace): LatestKicadBuild
   if (found === null) {
     return {
       ok: false,
-      error: "还没有可用的 KiCad 工程：先跑一次 stm32_ecad_build（在 hardware/circuit 下生成 dist/<name>/kicad）",
+      error: "还没有可用的 KiCad 工程：先跑一次 ecad_build（在 hardware/circuit 下生成 dist/<name>/kicad）",
       kicadDir: "",
       pcbFile: "",
       schematicFile: "",

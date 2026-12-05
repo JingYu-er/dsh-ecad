@@ -270,7 +270,7 @@ export function exportEmbeddedLibraries(
   if (pcbFile === "" || !existsSync(pcbFile)) {
     return {
       ok: false,
-      error: "还没有 .kicad_pcb：先跑一次 stm32_ecad_build",
+      error: "还没有 .kicad_pcb：先跑一次 ecad_build",
       footprintLibs: [],
       symbolLibs: [],
       fpLibTable: "",

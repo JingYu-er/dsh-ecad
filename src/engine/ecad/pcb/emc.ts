@@ -235,7 +235,7 @@ export function analyzeEmc(
       id: "emc.no-copper-pour",
       severity: "warning",
       message: "板子上没有任何铺铜区：回流路径与散热都只有走线",
-      fix: "至少给 GND 铺一次整板铜（stm32_ecad_design 的 DFM 步会写 .kicad_dru，铺铜请用 KiCad 的 ZONE_FILLER 或 pcb_ipc refill）。",
+      fix: "至少给 GND 铺一次整板铜（ecad_design 的 DFM 步会写 .kicad_dru，铺铜请用 KiCad 的 ZONE_FILLER 或 pcb_ipc refill）。",
     });
   }
   if (copperLayers <= 2) {

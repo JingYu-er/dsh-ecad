@@ -130,7 +130,7 @@ export function readGerberSet(dir: string, options: GerberOptions = {}): GerberV
     // 钻孔不属于任何一层：选层不影响孔位，交付前总要看到。
     .filter((name) => /.drl$/iu.test(name) || wanted.length === 0 || wanted.some((layer) => name.toLowerCase().includes(layer.toLowerCase())))
     .sort();
-  if (files.length === 0) return { ...EMPTY, dir, error: "这个目录里没有 Gerber 文件：先跑一次 stm32_ecad_export" };
+  if (files.length === 0) return { ...EMPTY, dir, error: "这个目录里没有 Gerber 文件：先跑一次 ecad_export" };
 
   const layers: LayerDraw[] = [];
   const holes: GerberHoleView[] = [];

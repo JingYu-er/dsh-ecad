@@ -299,7 +299,7 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
     for (const finding of layout.findings.filter((item) => item.severity !== "info").slice(0, 3)) {
       notes.push("布局：" + finding.message + " —— " + finding.fix);
     }
-    if (layout.findings.length > 3) notes.push("布局体检共 " + String(layout.findings.length) + " 条，完整清单用 stm32_pcb_layout 看。");
+    if (layout.findings.length > 3) notes.push("布局体检共 " + String(layout.findings.length) + " 条，完整清单用 ecad_pcb_layout 看。");
   }
 
   // 4.5 布线（S146）：外部引擎自带的平面/扇出/去耦/布线四步，缺引擎就跳过而不是失败。
@@ -380,7 +380,7 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
       const worst = routing.findings.filter((finding) => finding.severity !== "info").slice(0, 2);
       for (const finding of worst) notes.push("布线：" + finding.message + " —— " + finding.fix);
       if (stats.rightAngles + stats.acuteAngles + stats.stairRuns > 0) {
-        notes.push("布线工整度共 " + String(routing.findings.length) + " 条，完整清单用 stm32_pcb_routing 看。");
+        notes.push("布线工整度共 " + String(routing.findings.length) + " 条，完整清单用 ecad_pcb_routing 看。");
       }
     }
   }
@@ -403,7 +403,7 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
       const gaps = reference.findings.filter((finding) => finding.id === "reference.gap").slice(0, 2);
       for (const finding of gaps) notes.push("参考面：" + finding.message + " —— " + finding.fix);
       if (referenceStats.gaps > 0) {
-        notes.push("参考面缺口共 " + String(referenceStats.gaps) + " 条，完整清单用 stm32_pcb_reference 看。");
+        notes.push("参考面缺口共 " + String(referenceStats.gaps) + " 条，完整清单用 ecad_pcb_reference 看。");
       }
     }
   }

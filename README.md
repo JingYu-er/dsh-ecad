@@ -51,13 +51,13 @@ dsh plugin --profile desktop add dsh-ecad
 ## 快速开始
 
 ```
-1. stm32_ecad_init        在工程里建 hardware/circuit 工作区
+1. ecad_init        在工程里建 hardware/circuit 工作区
 2. 写 hardware/circuit/index.circuit.tsx（tscircuit 源，唯一写者）
-3. stm32_ecad_build      构建出 hardware/circuit/dist/<名>/kicad/*.kicad_pcb + .kicad_sch
-4. stm32_ecad_design     一键：预检 → 构建 → 合并焊盘 → 导库 → ERC → DRC → 可制造性 → STEP → Gerber
+3. ecad_build      构建出 hardware/circuit/dist/<名>/kicad/*.kicad_pcb + .kicad_sch
+4. ecad_design     一键：预检 → 构建 → 合并焊盘 → 导库 → ERC → DRC → 可制造性 → STEP → Gerber
 ```
 
-`dsh-ecad` 不猜器件：`index.circuit.tsx` 里的 `jlcpcb:C<编号>` 决定 BOM 料号，封装名决定 PCB 封装；缺封装时 `stm32_part_import` 从 KiCad 官方库复制，库里没有才回退立创页面转换，两条都失败会同时给出两个原因。
+`dsh-ecad` 不猜器件：`index.circuit.tsx` 里的 `jlcpcb:C<编号>` 决定 BOM 料号，封装名决定 PCB 封装；缺封装时 `ecad_part_import` 从 KiCad 官方库复制，库里没有才回退立创页面转换，两条都失败会同时给出两个原因。
 
 ## 工具参考（54 个）
 
@@ -65,12 +65,12 @@ dsh plugin --profile desktop add dsh-ecad
 
 | 工具 | 说明 |
 | --- | --- |
-| `stm32_ecad_init` | 在 `hardware/` 下建 `circuit/`、`kicad/`、`libs/`、`out/`，写 `package.json`；不装依赖 |
-| `stm32_ecad_build` | 用 KiCad 自带 bun 跑 `tsci build --kicad-project --svgs`，产出 `circuit.json`、SVG、KiCad 工程 |
-| `stm32_ecad_check` | 对生成的 KiCad 工程跑 ERC 与 DRC，收敛成清单（含 `notes` 与 DFM） |
-| `stm32_ecad_libs` | 把板与图里内嵌的封装/符号抽成 `hardware/libs` 下的真库并登记库表 |
-| `stm32_ecad_design` | 九步流水线：预检 → 构建 → 合并焊盘 → 导库 → ERC → DRC → 可制造性 → STEP → 制造文件（可选布线） |
-| `stm32_ecad_step` / `stm32_ecad_export` / `stm32_ecad_package` | 导 STEP；导 Gerber/钻孔/贴片坐标（导出前用 pcbnew 真重铺覆铜，CPL 平移到板框左下角、Y 向上），加 `bundle: true` 另打一个整包 zip（Gerber + 钻孔 + CPL + BOM + manifest）；打包交付 zip（含自检） |
+| `ecad_init` | 在 `hardware/` 下建 `circuit/`、`kicad/`、`libs/`、`out/`，写 `package.json`；不装依赖 |
+| `ecad_build` | 用 KiCad 自带 bun 跑 `tsci build --kicad-project --svgs`，产出 `circuit.json`、SVG、KiCad 工程 |
+| `ecad_check` | 对生成的 KiCad 工程跑 ERC 与 DRC，收敛成清单（含 `notes` 与 DFM） |
+| `ecad_libs` | 把板与图里内嵌的封装/符号抽成 `hardware/libs` 下的真库并登记库表 |
+| `ecad_design` | 九步流水线：预检 → 构建 → 合并焊盘 → 导库 → ERC → DRC → 可制造性 → STEP → 制造文件（可选布线） |
+| `ecad_step` / `ecad_export` / `ecad_package` | 导 STEP；导 Gerber/钻孔/贴片坐标（导出前用 pcbnew 真重铺覆铜，CPL 平移到板框左下角、Y 向上），加 `bundle: true` 另打一个整包 zip（Gerber + 钻孔 + CPL + BOM + manifest）；打包交付 zip（含自检） |
 | `ecad_layout_fix` | 检查并把 `.dsh-stm32/workspace.conf`、`dsh-stm32.conf` 归位 |
 
 ### 原理图
@@ -83,56 +83,56 @@ dsh plugin --profile desktop add dsh-ecad
 | `ecad_sch_redraw` | 重画：读图 → 网表 → 华秋 builder 写新图，附 8 条判据与引脚分区对账（写盘，默认拒绝覆盖） |
 | `ecad_sch_review` | 一键评审：读图 → 规则检查 → 与 `.ioc` 对账 → 配置草案 |
 | `ecad_sch_to_ioc` | 把连接转成 `.ioc` 配置草案（建议 + 置信度，软件模拟单独列） |
-| `stm32_sch_draw` | 手绘层：`seed` 拷底图；`wire`/`label`/`clone`/`move`/`remove`/`place`；写盘后用 `kicad-cli` 导网表校验 |
-| `stm32_sch_edit` | 指令式编辑：`connect`/`label` 存 `schematic-edits.json`，构建收尾重放 |
-| `stm32_sch_import` | 把 KiCad 里的改动按网表差异吸收回 `index.circuit.tsx`（坐标不保留） |
-| `stm32_sch_sync` | 手绘层新放的器件补到板上：封装从库来、已在板上的跳过、自动网名不赋 |
+| `ecad_sch_draw` | 手绘层：`seed` 拷底图；`wire`/`label`/`clone`/`move`/`remove`/`place`；写盘后用 `kicad-cli` 导网表校验 |
+| `ecad_sch_edit` | 指令式编辑：`connect`/`label` 存 `schematic-edits.json`，构建收尾重放 |
+| `ecad_sch_import` | 把 KiCad 里的改动按网表差异吸收回 `index.circuit.tsx`（坐标不保留） |
+| `ecad_sch_sync` | 手绘层新放的器件补到板上：封装从库来、已在板上的跳过、自动网名不赋 |
 
 ### PCB 与制造
 
 | 工具 | 说明 |
 | --- | --- |
-| `stm32_pcb_place` | 按网表放置：主控居中、接口沿边、小件贴大件、courtyard 间隙 0.6 mm |
-| `stm32_pcb_autoroute` | 自有规则布线（`dryRun` 默认 true，`apply` 前留 `.bak`）；`turnCost`/`directionPreferenceCost` 调走线风格 |
-| `stm32_pcb_ortho` | 走线风格体检：斜线占比，列出可改横竖 L 形的长斜线与被焊盘/铺铜挡住的（只读） |
-| `stm32_pcb_widen` | 细走线加宽：够目标宽度就补宽，几何挤不下的逐条列出（默认只出计划，`apply` 前留 `.bak`） |
-| `stm32_pcb_route` | 自研最近邻布线，仅作对照（已被取代） |
-| `stm32_pcb_ipc` | KiCad 官方 IPC：移动/布线/过孔/重铺/保存；未开 KiCad 时自动 `pcbnew` 打开并等就绪 |
-| `stm32_pcb_render` | 板图 SVG（顶层/底层，焊盘/走线/过孔/丝印/板框/位号可关） |
-| `stm32_pcb_gerber` | 把导出的 Gerber 与钻孔读回来画成一张图 |
-| `stm32_pcb_3d` | 3D 预览（PNG）与 GLB/STEP 导出；缺模型点名到「位号：路径」 |
-| `stm32_pcb_swap` | 换封装（KiCad 官方库）：位号/值/位置/旋转保留，网络按焊盘号搬，提示重布 |
-| `stm32_mech` | 板框尺寸、定位孔、孔到边距离，可导 DXF |
-| `stm32_stackup` | 按层数取嘉立创常规叠层，反算 50/90/100 Ω 的线宽与间距 |
-| `stm32_impedance` | 把阻抗目标写成 `.kicad_dru` 的线宽/间距规则（DRC 无 impedance 约束） |
+| `ecad_pcb_place` | 按网表放置：主控居中、接口沿边、小件贴大件、courtyard 间隙 0.6 mm |
+| `ecad_pcb_autoroute` | 自有规则布线（`dryRun` 默认 true，`apply` 前留 `.bak`）；`turnCost`/`directionPreferenceCost` 调走线风格 |
+| `ecad_pcb_ortho` | 走线风格体检：斜线占比，列出可改横竖 L 形的长斜线与被焊盘/铺铜挡住的（只读） |
+| `ecad_pcb_widen` | 细走线加宽：够目标宽度就补宽，几何挤不下的逐条列出（默认只出计划，`apply` 前留 `.bak`） |
+| `ecad_pcb_route` | 自研最近邻布线，仅作对照（已被取代） |
+| `ecad_pcb_ipc` | KiCad 官方 IPC：移动/布线/过孔/重铺/保存；未开 KiCad 时自动 `pcbnew` 打开并等就绪 |
+| `ecad_pcb_render` | 板图 SVG（顶层/底层，焊盘/走线/过孔/丝印/板框/位号可关） |
+| `ecad_pcb_gerber` | 把导出的 Gerber 与钻孔读回来画成一张图 |
+| `ecad_pcb_3d` | 3D 预览（PNG）与 GLB/STEP 导出；缺模型点名到「位号：路径」 |
+| `ecad_pcb_swap` | 换封装（KiCad 官方库）：位号/值/位置/旋转保留，网络按焊盘号搬，提示重布 |
+| `ecad_mech` | 板框尺寸、定位孔、孔到边距离，可导 DXF |
+| `ecad_stackup` | 按层数取嘉立创常规叠层，反算 50/90/100 Ω 的线宽与间距 |
+| `ecad_impedance` | 把阻抗目标写成 `.kicad_dru` 的线宽/间距规则（DRC 无 impedance 约束） |
 
 ## 校验与成本
 
 | 工具 | 说明 |
 | --- | --- |
-| `stm32_netgate` | 网表↔PCB 门禁：图纸比板子新、网络拆开、缺焊盘、元件缺失、手绘层差异 |
-| `stm32_emc` | 载流线宽（IPC-2221）、铺铜、回流路径、串扰、差分间距 |
-| `stm32_pcb_links` | 布线体检：差分对长度差、平面层上的信号、去耦电容到引脚距离 |
-| `stm32_pcb_layout` | 布局体检：去耦离电源脚、晶振离主控、接口贴边、主控留白、电源入口路径 |
-| `stm32_pcb_bus` | 成组几何体检：平行线束是否等距、电源主干有没有夹细段 |
-| `stm32_pcb_silk` | 丝印体检：丝印线或文字压到焊盘开窗、位号放在器件本体正中 |
-| `stm32_pcb_candidates` | 候选比较：几何改变 + 判据增减，写一份可粘进记录的 Markdown |
-| `stm32_pcb_reference` | 双向参考面复核：走线是否跨出相邻层平面缺口、走线与过孔是否贴平面边缘 |
-| `stm32_pcb_diff` | 改前改后对比：逐层列新增/删除的走线与过孔，写同原点叠图（红=删除、绿=新增） |
-| `stm32_pcb_layers` | 逐层物理图：每层铜一张 SVG，只留板面、原点与比例一致，可改前改后叠图 |
-| `stm32_pcb_escape` | 焊盘逃逸短段：布线前给 SMD 焊盘沿长轴铺 0.8 mm 同网短段，先直出再转弯 |
-| `stm32_ecad_verify` | 交付包身份复核：路径、重名、CRC/sha256、清单首项与计数 |
-| `stm32_pcb_routing` | 布线工整度：直角与锐角折返、连续短折、焊盘斜向引出、单网过多换层、拐弯次数与 S 形折 |
-| `stm32_power` | 功耗与电源树电流预算（只合计填的电流，估算单列） |
-| `stm32_bom` | BOM 分组与元件成本；没有 `circuit.json` 时改读原理图（位号/值/封装照列，立创编号没有、价格留空）；`prices: true` 才联网取立创报价 |
-| `stm32_brief` | 生成 `docs/01-MRD.md`、`02-hardware-PRD.md`、`03-design-brief.md` 骨架（事实自动填，需求留待定） |
-| `stm32_symbol_footprint` | 按引脚表生成 `.kicad_sym`，按尺寸生成 `.kicad_mod` |
+| `ecad_netgate` | 网表↔PCB 门禁：图纸比板子新、网络拆开、缺焊盘、元件缺失、手绘层差异 |
+| `ecad_emc` | 载流线宽（IPC-2221）、铺铜、回流路径、串扰、差分间距 |
+| `ecad_pcb_links` | 布线体检：差分对长度差、平面层上的信号、去耦电容到引脚距离 |
+| `ecad_pcb_layout` | 布局体检：去耦离电源脚、晶振离主控、接口贴边、主控留白、电源入口路径 |
+| `ecad_pcb_bus` | 成组几何体检：平行线束是否等距、电源主干有没有夹细段 |
+| `ecad_pcb_silk` | 丝印体检：丝印线或文字压到焊盘开窗、位号放在器件本体正中 |
+| `ecad_pcb_candidates` | 候选比较：几何改变 + 判据增减，写一份可粘进记录的 Markdown |
+| `ecad_pcb_reference` | 双向参考面复核：走线是否跨出相邻层平面缺口、走线与过孔是否贴平面边缘 |
+| `ecad_pcb_diff` | 改前改后对比：逐层列新增/删除的走线与过孔，写同原点叠图（红=删除、绿=新增） |
+| `ecad_pcb_layers` | 逐层物理图：每层铜一张 SVG，只留板面、原点与比例一致，可改前改后叠图 |
+| `ecad_pcb_escape` | 焊盘逃逸短段：布线前给 SMD 焊盘沿长轴铺 0.8 mm 同网短段，先直出再转弯 |
+| `ecad_verify` | 交付包身份复核：路径、重名、CRC/sha256、清单首项与计数 |
+| `ecad_pcb_routing` | 布线工整度：直角与锐角折返、连续短折、焊盘斜向引出、单网过多换层、拐弯次数与 S 形折 |
+| `ecad_power` | 功耗与电源树电流预算（只合计填的电流，估算单列） |
+| `ecad_bom` | BOM 分组与元件成本；没有 `circuit.json` 时改读原理图（位号/值/封装照列，立创编号没有、价格留空）；`prices: true` 才联网取立创报价 |
+| `ecad_brief` | 生成 `docs/01-MRD.md`、`02-hardware-PRD.md`、`03-design-brief.md` 骨架（事实自动填，需求留待定） |
+| `ecad_symbol_footprint` | 按引脚表生成 `.kicad_sym`，按尺寸生成 `.kicad_mod` |
 
 ### 器件与手册
 
 | 工具 | 说明 |
 | --- | --- |
-| `stm32_part_import` | 按 `Lib:Name` 导入封装（KiCad 库优先，`source=lcsc` 可强制立创），生成符号骨架，3D 模型一并收进工程 |
+| `ecad_part_import` | 按 `Lib:Name` 导入封装（KiCad 库优先，`source=lcsc` 可强制立创），生成符号骨架，3D 模型一并收进工程 |
 | `ecad_part_search` | 型号/参数/立创编号搜索：库存、起订、阶梯价；查询里带封装（`TP4056 SOP8`、`S8050 SOT-23`）会单独判并排序——明确匹配在前，接口没给封装的单列不剔除，不符的排最后 |
 | `ecad_ds_fetch` / `ecad_ds_list` / `ecad_ds_lookup` | 立创手册下载与缓存、清单、按用途查页 |
 | `ecad_pdf_read` | PDF：文字、表格、图、页面渲染、曲线数字化、原理图 PDF 元件清单 |
@@ -192,7 +192,7 @@ node scripts/chain-report.mjs <工程目录> --clearance 0.2 --width 0.25 --stri
 - **多层只验证到「平面 + 外层信号」**：四层/六层会先铺地与电源平面，再用外层与内层空余层布信号；六层目前把 In1/In2 让给平面，其余层是否都用上取决于布线器自身，实测段数与四层接近。
 - **KiCad 10 的 IPC 没有原理图读接口**：只能写（`CreateItems` 等），所以「读图」用本插件自己的解析器；`Update PCB from Schematic` 需要 KiCad 管理器打开工程（`RunAction` 未纳入自动流程）。
 - **3D 覆盖率**：tscircuit 产出的模型不保证每个封装都有；缺的会点名，不画假模型。
-- **手绘层不进构建目录**：`hardware/schematic/` 是人的图纸，构建不覆盖，也不会自动回流到 `circuit.tsx`（要显式 `stm32_sch_import`）。
+- **手绘层不进构建目录**：`hardware/schematic/` 是人的图纸，构建不覆盖，也不会自动回流到 `circuit.tsx`（要显式 `ecad_sch_import`）。
 - **单活动工程**：面板一次看一个工程（按会话记忆）。
 - 在 Windows 上验证最充分；Linux/macOS 的工具链探测已按路径分开，但未做同等实测。
 

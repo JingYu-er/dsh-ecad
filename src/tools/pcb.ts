@@ -66,37 +66,37 @@ import { EMPTY_RENDER3D, exportBoard3d, renderBoard3d } from "../engine/ecad/pcb
 import { suggestModelFixes } from "../engine/ecad/pcb/model-fix.js";
 import { EMPTY_SWAP, runSwap } from "../engine/ecad/pcb/swap.js";
 
-export const PCB_PLACE_TOOL = "stm32_pcb_place";
-export const PCB_ROUTE_TOOL = "stm32_pcb_route";
-export const PCB_AUTOROUTE_TOOL = "stm32_pcb_autoroute";
-export const PCB_IPC_TOOL = "stm32_pcb_ipc";
-export const PCB_3D_TOOL = "stm32_pcb_3d";
-export const PCB_SWAP_TOOL = "stm32_pcb_swap";
-export const PCB_RENDER_TOOL = "stm32_pcb_render";
-export const PCB_BOM_TOOL = "stm32_bom";
-export const PCB_STACKUP_TOOL = "stm32_stackup";
-export const PCB_IMPEDANCE_TOOL = "stm32_impedance";
-export const PCB_NETGATE_TOOL = "stm32_netgate";
-export const PCB_BRIEF_TOOL = "stm32_brief";
-export const PCB_POWER_TOOL = "stm32_power";
-export const PCB_EMC_TOOL = "stm32_emc";
-export const PCB_MECH_TOOL = "stm32_mech";
-export const PCB_LINKS_TOOL = "stm32_pcb_links";
-export const PCB_LAYOUT_TOOL = "stm32_pcb_layout";
-export const PCB_ROUTING_TOOL = "stm32_pcb_routing";
+export const PCB_PLACE_TOOL = "ecad_pcb_place";
+export const PCB_ROUTE_TOOL = "ecad_pcb_route";
+export const PCB_AUTOROUTE_TOOL = "ecad_pcb_autoroute";
+export const PCB_IPC_TOOL = "ecad_pcb_ipc";
+export const PCB_3D_TOOL = "ecad_pcb_3d";
+export const PCB_SWAP_TOOL = "ecad_pcb_swap";
+export const PCB_RENDER_TOOL = "ecad_pcb_render";
+export const PCB_BOM_TOOL = "ecad_bom";
+export const PCB_STACKUP_TOOL = "ecad_stackup";
+export const PCB_IMPEDANCE_TOOL = "ecad_impedance";
+export const PCB_NETGATE_TOOL = "ecad_netgate";
+export const PCB_BRIEF_TOOL = "ecad_brief";
+export const PCB_POWER_TOOL = "ecad_power";
+export const PCB_EMC_TOOL = "ecad_emc";
+export const PCB_MECH_TOOL = "ecad_mech";
+export const PCB_LINKS_TOOL = "ecad_pcb_links";
+export const PCB_LAYOUT_TOOL = "ecad_pcb_layout";
+export const PCB_ROUTING_TOOL = "ecad_pcb_routing";
 /** 双向参考面复核（S231）：走线是否跨参考缺口、过孔是否贴平面边缘。 */
-export const PCB_REFERENCE_TOOL = "stm32_pcb_reference";
-export const PCB_BUS_TOOL = "stm32_pcb_bus";
-export const PCB_SILK_TOOL = "stm32_pcb_silk";
-export const PCB_CANDIDATES_TOOL = "stm32_pcb_candidates";
-export const PCB_WIDEN_TOOL = "stm32_pcb_widen";
-export const PCB_ESCAPE_TOOL = "stm32_pcb_escape";
-export const PCB_ORTHO_TOOL = "stm32_pcb_ortho";
+export const PCB_REFERENCE_TOOL = "ecad_pcb_reference";
+export const PCB_BUS_TOOL = "ecad_pcb_bus";
+export const PCB_SILK_TOOL = "ecad_pcb_silk";
+export const PCB_CANDIDATES_TOOL = "ecad_pcb_candidates";
+export const PCB_WIDEN_TOOL = "ecad_pcb_widen";
+export const PCB_ESCAPE_TOOL = "ecad_pcb_escape";
+export const PCB_ORTHO_TOOL = "ecad_pcb_ortho";
 /** 改前改后对比（S232）：逐层列新增/删除的走线与过孔，并写同原点叠图。 */
-export const PCB_DIFF_TOOL = "stm32_pcb_diff";
+export const PCB_DIFF_TOOL = "ecad_pcb_diff";
 /** 逐层物理图：每层一张，同原点同比例（S230）。 */
-export const PCB_LAYERS_TOOL = "stm32_pcb_layers";
-export const PCB_GERBER_TOOL = "stm32_pcb_gerber";
+export const PCB_LAYERS_TOOL = "ecad_pcb_layers";
+export const PCB_GERBER_TOOL = "ecad_pcb_gerber";
 
 const output: JsonSchema = {
   type: "object",
@@ -279,7 +279,7 @@ export function registerPcbTools(ctx: DshContext): void {
 
       const circuitFile = newestFile(workspace.circuitDir, /^circuit\.json$/u);
       const boardFile = pickBoard(resolved.projectDir, workspace, args.boardFile);
-      if (boardFile === "" || !existsSync(boardFile)) return { ...empty, error: "还没有 .kicad_pcb：先跑一次 stm32_ecad_build，或传 boardFile 指定板子" };
+      if (boardFile === "" || !existsSync(boardFile)) return { ...empty, error: "还没有 .kicad_pcb：先跑一次 ecad_build，或传 boardFile 指定板子" };
 
       // 板框以 KiCad 画的那块为准：circuit.json 的尺寸与网表估的尺寸都可能和实际不一致。
       const box = readBoardBox(readFileSync(boardFile, "utf8"));
@@ -403,7 +403,7 @@ export function registerPcbTools(ctx: DshContext): void {
   const routeTool: ToolDefinition = {
     name: PCB_ROUTE_TOOL,
     description:
-      "实验性的自研布线器：在已放置的板上按网络把焊盘用最近邻链连起来并尝试补 GND 铺铜。已被 stm32_pcb_autoroute 取代，保留用于对照与无引擎时的兜底。",
+      "实验性的自研布线器：在已放置的板上按网络把焊盘用最近邻链连起来并尝试补 GND 铺铜。已被 ecad_pcb_autoroute 取代，保留用于对照与无引擎时的兜底。",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -455,7 +455,7 @@ export function registerPcbTools(ctx: DshContext): void {
       const boardFile = args.boardFile !== undefined && args.boardFile !== ""
         ? args.boardFile
         : pickBoard(resolved.projectDir, workspace);
-      if (boardFile === "" || !existsSync(boardFile)) return { ...empty, error: "还没有可用的 .kicad_pcb：先跑 stm32_ecad_build 或 stm32_pcb_place" };
+      if (boardFile === "" || !existsSync(boardFile)) return { ...empty, error: "还没有可用的 .kicad_pcb：先跑 ecad_build 或 ecad_pcb_place" };
 
       const notes: string[] = [];
       const geometryScript = join(tmpdir(), "dsh-ecad-geo-" + String(Date.now()) + ".py");
@@ -509,7 +509,7 @@ export function registerPcbTools(ctx: DshContext): void {
         const report = parseTrackReport(existsSync(trackResult) ? readFileSync(trackResult, "utf8") : "");
         if (!report.ok) return { ...empty, boardFile, error: report.error };
         notes.push("已写入 " + String(report.added) + " 段走线、" + String(report.vias) + " 个过孔（原文件留 .bak）");
-        notes.push("写完请跑 stm32_ecad_check：栅格布线仍有短接风险，必须过 DRC 才算数");
+        notes.push("写完请跑 ecad_check：栅格布线仍有短接风险，必须过 DRC 才算数");
       } else {
         notes.push("预览模式：只算路径不写板；确认无误后传 apply: true");
       }
@@ -1041,7 +1041,7 @@ export function registerPcbTools(ctx: DshContext): void {
       if (resolved.projectDir === "") return { ...empty, error: "projectDir 不能为空：从工具栏「工程」下拉里选一个，或先打开调试会话" };
       const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
       const latest = findLatestKicadBuild(workspace);
-      if (!latest.ok || latest.kicadDir === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+      if (!latest.ok || latest.kicadDir === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
       let circuitFile = join(dirname(latest.kicadDir), "circuit.json");
       let base = readBom(circuitFile);
       if (!base.ok) {
@@ -1169,7 +1169,7 @@ export function registerPcbTools(ctx: DshContext): void {
       } else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...empty, boardFile, error: "找不到板子文件：" + boardFile };
@@ -1354,7 +1354,7 @@ export function registerPcbTools(ctx: DshContext): void {
       } else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...empty, boardFile, error: "找不到板子文件：" + boardFile };
@@ -1642,7 +1642,7 @@ export function registerPcbTools(ctx: DshContext): void {
       } else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
         kicadDir = latest.kicadDir;
       }
@@ -1812,7 +1812,7 @@ export function registerPcbTools(ctx: DshContext): void {
       } else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...empty, boardFile, error: "找不到板子文件：" + boardFile };
@@ -1991,7 +1991,7 @@ export function registerPcbTools(ctx: DshContext): void {
       } else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...EMPTY_LAYERS, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...EMPTY_LAYERS, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...EMPTY_LAYERS, error: "找不到板子文件：" + boardFile };
@@ -2148,7 +2148,7 @@ export function registerPcbTools(ctx: DshContext): void {
       } else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, beforeFile, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, beforeFile, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         afterFile = latest.pcbFile;
       }
       if (!existsSync(afterFile)) return { ...empty, beforeFile, afterFile, error: "找不到改之后的板子：" + afterFile };
@@ -2263,7 +2263,7 @@ export function registerPcbTools(ctx: DshContext): void {
       } else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...empty, boardFile, error: "找不到板子文件：" + boardFile };
@@ -2352,7 +2352,7 @@ export function registerPcbTools(ctx: DshContext): void {
   const gerberTool: ToolDefinition = {
     name: PCB_GERBER_TOOL,
     description:
-      "制造文件回看：把 stm32_ecad_export 导出的 Gerber 与钻孔读回来画成一张 SVG，交付前核对板框、铜、丝印与孔位。只读 RS-274X 的 D01/D02/D03、圆/矩形光标、G36 区域与 Excellon 孔位，读不懂的构造计入 notes。",
+      "制造文件回看：把 ecad_export 导出的 Gerber 与钻孔读回来画成一张 SVG，交付前核对板框、铜、丝印与孔位。只读 RS-274X 的 D01/D02/D03、圆/矩形光标、G36 区域与 Excellon 孔位，读不懂的构造计入 notes。",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -2523,7 +2523,7 @@ export function registerPcbTools(ctx: DshContext): void {
       } else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...empty, boardFile, error: "找不到板子文件：" + boardFile };
@@ -2800,7 +2800,7 @@ export function registerPcbTools(ctx: DshContext): void {
       } else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...empty, boardFile, error: "找不到板子文件：" + boardFile };
@@ -2976,7 +2976,7 @@ export function registerPcbTools(ctx: DshContext): void {
       } else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...empty, boardFile, error: "找不到板子文件：" + boardFile };
@@ -3121,7 +3121,7 @@ export function registerPcbTools(ctx: DshContext): void {
       else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...empty, boardFile, error: "找不到板子文件：" + boardFile };
@@ -3216,7 +3216,7 @@ export function registerPcbTools(ctx: DshContext): void {
       else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...empty, boardFile, error: "找不到板子文件：" + boardFile };
@@ -3331,7 +3331,7 @@ export function registerPcbTools(ctx: DshContext): void {
       else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...empty, boardFile, error: "找不到板子文件：" + boardFile };
@@ -3590,7 +3590,7 @@ export function registerPcbTools(ctx: DshContext): void {
       } else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...empty, boardFile, error: "找不到板子文件：" + boardFile };
@@ -3726,7 +3726,7 @@ export function registerPcbTools(ctx: DshContext): void {
       } else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...empty, boardFile, error: "找不到板子文件：" + boardFile };
@@ -3826,7 +3826,7 @@ export function registerPcbTools(ctx: DshContext): void {
       } else {
         const workspace = planEcadWorkspace(resolved.projectDir, join(resolved.projectDir, "hardware"));
         const latest = findLatestKicadBuild(workspace);
-        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 stm32_ecad_build" : latest.error };
+        if (!latest.ok || latest.pcbFile === "") return { ...empty, error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error };
         boardFile = latest.pcbFile;
       }
       if (!existsSync(boardFile)) return { ...empty, boardFile, error: "找不到板子文件：" + boardFile };
@@ -3985,7 +3985,7 @@ export function registerPcbTools(ctx: DshContext): void {
       if (!located.ok || located.toolchain === null) return { ...empty, error: "找不到 KiCad 工具链：" + located.error };
       const workspace = planEcadWorkspace(resolved.projectDir, resolveProjectLayout(resolved.projectDir).hardwareDir);
       const boardFile = pickBoard(resolved.projectDir, workspace, args.boardFile);
-      if (boardFile === "") return { ...empty, error: "还没有可用的 .kicad_pcb：先跑一次 stm32_ecad_build，或在 KiCad 里存一次板子" };
+      if (boardFile === "") return { ...empty, error: "还没有可用的 .kicad_pcb：先跑一次 ecad_build，或在 KiCad 里存一次板子" };
       const output = typeof args.saveAs === "string" && args.saveAs !== "" ? resolve(resolved.projectDir, args.saveAs) : undefined;
       const exportFormat = args.format === "glb" || args.format === "step" ? args.format : "";
       if (exportFormat !== "") {
@@ -4147,7 +4147,7 @@ export function registerPcbTools(ctx: DshContext): void {
       if (!located.ok || located.toolchain === null) return { ...empty, error: "找不到 KiCad 工具链：" + located.error };
       const workspace = planEcadWorkspace(resolved.projectDir, resolveProjectLayout(resolved.projectDir).hardwareDir);
       const boardFile = pickBoard(resolved.projectDir, workspace, args.boardFile);
-      if (boardFile === "") return { ...empty, error: "还没有可用的 .kicad_pcb：先跑一次 stm32_ecad_build" };
+      if (boardFile === "") return { ...empty, error: "还没有可用的 .kicad_pcb：先跑一次 ecad_build" };
       const footprintDir = typeof args.footprintDir === "string" && args.footprintDir !== "" ? resolve(resolved.projectDir, args.footprintDir) : located.toolchain.footprintDir;
       if (footprintDir === "") return { ...empty, error: "没有找到 KiCad 封装库目录：给 footprintDir，或检查 KiCad 安装" };
       const apply = args.apply === true;

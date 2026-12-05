@@ -21,7 +21,7 @@ import {
   type SchEdit,
 } from "../engine/schematic/edit.js";
 
-export const SCH_EDIT_TOOL = "stm32_sch_edit";
+export const SCH_EDIT_TOOL = "ecad_sch_edit";
 
 interface EditArgs {
   projectDir?: string;
@@ -62,7 +62,7 @@ export function registerSchEditTools(ctx: DshContext): void {
   ctx.tools.register({
     name: SCH_EDIT_TOOL,
     description:
-      "编辑原理图的电气连接：把两个引脚连起来（connect），或给某个引脚标网络名（label）。指令存在 circuit/schematic-edits.json，每次 stm32_ecad_build 收尾重放，因此不会被下一次构建抹掉；重放失败会明确报出是哪个引脚找不到。mode=list 看已有指令，clear 清空。",
+      "编辑原理图的电气连接：把两个引脚连起来（connect），或给某个引脚标网络名（label）。指令存在 circuit/schematic-edits.json，每次 ecad_build 收尾重放，因此不会被下一次构建抹掉；重放失败会明确报出是哪个引脚找不到。mode=list 看已有指令，clear 清空。",
     parameters: {
       type: "object",
       additionalProperties: false,

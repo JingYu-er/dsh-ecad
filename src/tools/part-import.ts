@@ -1,7 +1,7 @@
 /**
  * S173：器件导入工具。
  *
- *   stm32_part_import  footprint=Package_SO:SOIC-8_3.9x4.9mm_P1.27mm  code=C25137  write=true
+ *   ecad_part_import  footprint=Package_SO:SOIC-8_3.9x4.9mm_P1.27mm  code=C25137  write=true
  *
  * 把 KiCad 官方库里的封装收进工程自己的库，按焊盘生成符号骨架，并登记两张库表。
  * 立创编号只用来查型号/品牌/手册；查不到不阻断，但会在 notes 里说清楚。
@@ -12,7 +12,7 @@ import { locateEcadToolchain } from "../engine/ecad/toolchain.js";
 import { resolveProjectDir } from "./project-dir.js";
 import type { DshContext } from "../types.js";
 
-export const PART_IMPORT_TOOL = "stm32_part_import";
+export const PART_IMPORT_TOOL = "ecad_part_import";
 
 export function registerPartImportTools(ctx: DshContext): void {
   ctx.tools.register({

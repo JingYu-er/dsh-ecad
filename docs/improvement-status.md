@@ -1,4 +1,4 @@
-# 原理图 / PCB 改进计划状态（截至 S275）
+# 原理图 / PCB 改进计划状态（截至 S277）
 
 这份文档回答一件事：`01-六阶段` 与 `T0–T7` 里，哪些已经落地并有验收证据，哪些还没做、缺的是什么。结论只引用仓库里能复跑的命令与数字，不写「应该可以」。
 
@@ -6,7 +6,7 @@
 
 | 项 | 落点 | 验收 |
 | --- | --- | --- |
-| 工具清单与 README 双向一致 | `test/schema-subset-units.test.mjs`：从 `README.md` 抽 `stm32_*` / `ecad_*` 名字与注册集合互校，不再写死数量 | `node test/schema-subset-units.test.mjs` 2 条；补上漏写的 `stm32_pcb_ortho` / `stm32_pcb_widen`（中英双份） |
+| 工具清单与 README 双向一致 | `test/schema-subset-units.test.mjs`：从 `README.md` 抽 `stm32_*` / `ecad_*` 名字与注册集合互校，不再写死数量 | `node test/schema-subset-units.test.mjs` 2 条；补上漏写的 `ecad_pcb_ortho` / `ecad_pcb_widen`（中英双份） |
 | T1 网表模型 | `src/engine/schematic/netlist.ts`：`SnapshotPart/SnapshotNet`、`snapshotOf`、`diffSnapshots`、`partitionDiff`（忽略网名，按二部图连通簇比电连接） | `node test/netlist-units.test.mjs` 10 条；`scripts/netlist-baseline.mjs` 生成夹具基线 |
 | T2 D_NFC 逐引脚对账 | `test/fixtures/kicad-10-d-nfc/`（原理图 3 页 + 网表基线）；`scripts/netlist-parity.mjs` 自带 s-expr 解析 | kicad-cli 导出的源图/重画图网表：两侧 33 网 / 123 引脚、分区等价（命令见 `docs/schematic-pipeline.md`） |
 | T3 唯一写入口 | `src/engine/schematic/emit.ts`（vendored 华秋 builder）；`redraw.ts` 归块与空 Value 兜底；工具 `ecad_sch_redraw` | 夹具 D_NFC：43 器件、跳过 1（J1 机械符号无 unit）、6 功能块、123 标签、`deterministic: true`、8 条判据全过；`node test/emit-units.test.mjs` 21 条、`redraw-units` 4 条、`sch-redraw-tool` 2 条。S262 复跑：网表引脚归属差异 0 条、网络无增删、分区等价；器件侧只剩 `sheet` 路径（单页重画必然）与跳过的 J1。**S264 第三方裁判复核**：`kicad-cli sch export netlist` 分别导源图与重画图，`node scripts/netlist-parity.mjs src.net new.net` → `ok: true`、两侧各 33 网 / 123 引脚、`changes: []` |
@@ -19,7 +19,11 @@
 | T4/T5 在线内核 | `docs/hqsch-probe.md` | 判定**只能静态实现**：DSH 插件集无 dsh-hqsch、HQSCH 未运行、9800/9876/9878 无监听 |
 | T7 P3/P4 | `design.ts` 的 `choosePcbSource`/`netlistAcceptance`、`runtime.ts`（不再代装） | 默认 auto：有图走网表、失败或缺件回退；旧路缺运行时提前给结论。`netlist-board-units` 8 条、`runtime-units` 2 条、`autobuild-source-units` 2 条 |
 | 消费面脱离 circuit.json（S267） | `pcb/place-source.ts`：摆放先看 `circuit.json`，没有就用原理图导出的网表折成 `PlacePlan`；`netgate.ts` 加 `dataSource`（schematic / hand / none）；`brief.ts`、`fabrication.ts` 的 BOM 回退原理图；`web-api.ts` 面板 BOM 双来源 | `place-source` 8 条、`netgate-schematic` 4 条、`web-api-source` 3 条；全量套件与 tsc 全绿 |
-| BOM 脱离 circuit.json | `bom.ts` 的 `buildBomFromParts`；`stm32_bom` 在 `readBom` 失败时改读原理图 | `node test/bom-units.test.mjs` 4 条；缺立创编号的行如实计数并在备注里写来源 |
+| BOM 脱离 circuit.json | `bom.ts` 的 `buildBomFromParts`；`ecad_bom` 在 `readBom` 失败时改读原理图 | `node test/bom-units.test.mjs` 4 条；缺立创编号的行如实计数并在备注里写来源 |
+
+| 工具统一 `ecad_` 前缀（S276） | 43 个 `stm32_*` 改名，`stm32_ecad_*` 折成 `ecad_*`；codemod 改 38 文件 400 处，`lib/` 由 `npm run build` 重生成 | `node test/run-units.mjs` 356 条；`src` 无 `_TOOL = "stm32_`；README 与注册集合仍双向一致 |
+| 事件流认新前缀（S277） | `tool-events.ts` 的 `TOOL_EVENT_PREFIXES`（`ecad_` 与 `stm32_`） | `node test/event-bus-units.test.mjs` 16 条 |
+| IPC `no handler` 文案按实测改写（S277） | `ipc-script.ts` 的 `no_board()`：板子开着也报同一句 → 写清「这一版不提供」，不写推断 | `node test/ipc-script-units.test.mjs` 3 条（多一条断言） |
 
 ## P3 的四个进门条件：四条已满足（S256）
 
@@ -29,7 +33,7 @@ P2 第一版的板是「摆好 + 赋网 + 板框」，93 unconnected、35 cleara
 | --- | --- | --- |
 | 1. 放置考虑封装外形 | 已满足 | `pcbnew-build.py --repack`：copper_edge 30→0、silk_overlap 3→0；shorting 8→4，且源板本身 7 条（t5/t6 封装内部重叠），剩余是封装几何而非摆放 |
 | 2. 接上 KRT 布线 | 已满足 | 重排板 `routed 25` 网、`vias 170`、`open 0`、`open_nets []`，107.4 s |
-| 3. 子进程环境端到端 | 已满足（S255 接入口，S269 在插件运行时复核） | `design.ts` 新增 `DSH_ECAD_PCB_SOURCE=netlist` 分支：找图 → 导网表 → 建板 → KRT → 填铜；`netlist-board-units` 8 条覆盖参数与解析。插件里 `stm32_ecad_design` 真跑：步骤全 OK（构建 9.3 s、ERC 0 错 / 6 警、DRC 0 错 / 2 警、STEP 94 KB、Gerber 22 个），说明宿主进程能起 tscircuit / kicad-cli / python 子进程；agent shell 里的 `spawn EPERM` 只是命令沙箱，不是插件运行时 |
+| 3. 子进程环境端到端 | 已满足（S255 接入口，S269 在插件运行时复核） | `design.ts` 新增 `DSH_ECAD_PCB_SOURCE=netlist` 分支：找图 → 导网表 → 建板 → KRT → 填铜；`netlist-board-units` 8 条覆盖参数与解析。插件里 `ecad_design` 真跑：步骤全 OK（构建 9.3 s、ERC 0 错 / 6 警、DRC 0 错 / 2 警、STEP 94 KB、Gerber 22 个），说明宿主进程能起 tscircuit / kicad-cli / python 子进程；agent shell 里的 `spawn EPERM` 只是命令沙箱，不是插件运行时 |
 | 4. 与 tscircuit 产物分区等价 | 已满足（S256） | `scripts/pcb-partition.mjs` 比 `hardware/D_NFC.kicad_pcb`（tscircuit 产物）与网表建板：两侧 43 件 / 29 网 / 122 焊盘，`partitionDiff.ok = true` |
 
 还有一步不是条件但必须补：布线器只画 zone 边界不填铜，kicad-cli 会因此报 7 unconnected。新增 `scripts/pcbnew-fill.py` 补填铜后为 0；剩下的 1219 条是没写 `.kicad_dru` 的口径差，而设计流水线本来在布线前写规则（`design.ts:117`）。

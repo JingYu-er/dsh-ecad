@@ -6,7 +6,7 @@
  *
  * - 封装从 `Footprint` 属性来（形如 `Resistor_SMD:R_0603_1608Metric`），空属性直接说没有；
  * - 只赋板上已存在的同名网络（`GND`、`V3V3`…）；自动网名 `N$n` 与 tscircuit 的 `.R1 > .pin2` 一律不赋；
- * - 位置给暂定坐标：板框下方一排，等布线前用 `stm32_pcb_place` 或人手工摆；
+ * - 位置给暂定坐标：板框下方一排，等布线前用 `ecad_pcb_place` 或人手工摆；
  * - `apply` 默认 false，只出计划；写盘前留 `.bak`。
  */
 import { copyFileSync, existsSync, readFileSync } from "node:fs";
@@ -117,10 +117,10 @@ export function planHandSync(
       : drawSheetPath(projectDir);
 
   if (!existsSync(schematicFile)) {
-    return { ...EMPTY, schematicFile, boardFile, error: "还没有手绘层：先用 stm32_sch_draw（seed: true）把底图拷出来" };
+    return { ...EMPTY, schematicFile, boardFile, error: "还没有手绘层：先用 ecad_sch_draw（seed: true）把底图拷出来" };
   }
   if (boardFile === "" || !existsSync(boardFile)) {
-    return { ...EMPTY, schematicFile, boardFile, error: "还没有可用的 .kicad_pcb：先跑一次 stm32_ecad_build" };
+    return { ...EMPTY, schematicFile, boardFile, error: "还没有可用的 .kicad_pcb：先跑一次 ecad_build" };
   }
 
   const sheet = parseSchText(readFileSync(schematicFile, "utf8"), schematicFile, schematicFile);
@@ -183,7 +183,7 @@ export function planHandSync(
   }
 
   const notes: string[] = [];
-  if (parts.length > 0) notes.push("新封装的坐标是暂定的：板框下方一排，布线前用 stm32_pcb_place 或手工摆");
+  if (parts.length > 0) notes.push("新封装的坐标是暂定的：板框下方一排，布线前用 ecad_pcb_place 或手工摆");
   if (noFootprint.length > 0) notes.push("这些元件没有 Footprint 属性，不补到板上：" + noFootprint.slice(0, 8).join("、"));
   if (noNet > 0) notes.push("有 " + String(noNet) + " 个引脚没有可赋的网络（未连线或自动网名）：补到板上后要人接");
   if (board.nets.size === 0) notes.push("板子上还没有网络声明：补进去的封装不会带网络");

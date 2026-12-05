@@ -241,7 +241,7 @@ async function main() {
     report.steps.place = { ok: true, skipped: "没有 circuit.json，保留原位置" };
   }
 
-  // 2. 去耦落位：每颗只挪一次，最多三轮（与 stm32_pcb_place 同口径）。
+  // 2. 去耦落位：每颗只挪一次，最多三轮（与 ecad_pcb_place 同口径）。
   const schematicFile = defaultSchematicFile(current);
   let decapMoved = 0;
   const decapSkipped = [];

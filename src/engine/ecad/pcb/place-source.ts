@@ -51,7 +51,7 @@ export interface PlaceSourceInput {
 
 /** 两种事实源都没有时给用户的话：不静默生成空板。 */
 export const NO_SOURCE_ERROR =
-  "没有可用的事实源：没有 circuit.json，也没有 .kicad_sch 原理图。先跑 stm32_ecad_build，或在 hardware/ 下放一份 KiCad 原理图";
+  "没有可用的事实源：没有 circuit.json，也没有 .kicad_sch 原理图。先跑 ecad_build，或在 hardware/ 下放一份 KiCad 原理图";
 
 /** 没有原理图数据时 refineDecaps 只能跳过，这句进 notes。 */
 export const DECAP_NO_SCHEMATIC_NOTE = "去耦拉近需要原理图数据：这次没找到 .kicad_sch，跳过（不影响摆放）";

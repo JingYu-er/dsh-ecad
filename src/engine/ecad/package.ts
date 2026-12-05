@@ -69,7 +69,7 @@ export function collectPackageFiles(root: string): { ok: boolean; error: string;
  * 以及 out/ 下的制造文件；node_modules（七百多 MB）与 dist（每次可重建）不进包。
  */
 export function packageHardware(hardwareDir: string, projectName: string): PackageReport {
-  if (!existsSync(hardwareDir)) return emptyReport("还没有硬件目录：" + hardwareDir + "（先跑 stm32_ecad_init）");
+  if (!existsSync(hardwareDir)) return emptyReport("还没有硬件目录：" + hardwareDir + "（先跑 ecad_init）");
   const collected = collectPackageFiles(hardwareDir);
   if (!collected.ok) return emptyReport(collected.error);
   if (collected.entries.length === 0) return emptyReport("硬件目录里没有可打包的文件");
@@ -87,7 +87,7 @@ export function packageHardware(hardwareDir: string, projectName: string): Packa
     "- `libs/`：从产物里抽出的封装库与符号库",
     "- `out/`：Gerber、钻孔、贴片坐标、STEP",
     "",
-    "重建：在 `circuit/` 下 `npm install` 后执行 `stm32_ecad_build`；检查用 `stm32_ecad_check`。",
+    "重建：在 `circuit/` 下 `npm install` 后执行 `ecad_build`；检查用 `ecad_check`。",
     "",
   ].join("\n");
   collected.entries.push({ name: "README.md", data: Buffer.from(manifest, "utf8") });

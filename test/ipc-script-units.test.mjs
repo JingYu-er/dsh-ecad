@@ -16,6 +16,7 @@ test("no handler 要归类成「服务在、文档接口不可用」，不能只
   assert.ok(PCB_IPC_SCRIPT.includes("kind=\"FAILED_PRECONDITION\""), "应报 FAILED_PRECONDITION 而不是 INTERNAL");
   assert.ok(PCB_IPC_SCRIPT.includes("KiCad IPC 可达（版本 "), "错误文案要带上版本");
   assert.ok(PCB_IPC_SCRIPT.includes("改用文件级工具"), "要给出可用的替代路径");
+  assert.ok(PCB_IPC_SCRIPT.includes("实际不提供该命令"), "要写清实测：板子开着也报，不是「板子没开」");
 });
 
 test("get_board 失败不会让整支脚本 traceback 退出", () => {

@@ -51,13 +51,13 @@ External dependencies (each tool states what is missing):
 ## Quick start
 
 ```
-1. stm32_ecad_init        create the hardware/circuit workspace
+1. ecad_init        create the hardware/circuit workspace
 2. write hardware/circuit/index.circuit.tsx (tscircuit source, the only writer)
-3. stm32_ecad_build      produce hardware/circuit/dist/<name>/kicad/*.kicad_pcb + .kicad_sch
-4. stm32_ecad_design     precheck -> build -> merge pads -> export libs -> ERC -> DRC -> DFM -> STEP -> Gerber
+3. ecad_build      produce hardware/circuit/dist/<name>/kicad/*.kicad_pcb + .kicad_sch
+4. ecad_design     precheck -> build -> merge pads -> export libs -> ERC -> DRC -> DFM -> STEP -> Gerber
 ```
 
-Nothing is guessed: `jlcpcb:C<code>` in the source decides the BOM part, the footprint name decides the PCB footprint. When a footprint is missing, `stm32_part_import` copies it from the KiCad library and only falls back to converting the LCSC page; if both fail the error carries both reasons.
+Nothing is guessed: `jlcpcb:C<code>` in the source decides the BOM part, the footprint name decides the PCB footprint. When a footprint is missing, `ecad_part_import` copies it from the KiCad library and only falls back to converting the LCSC page; if both fail the error carries both reasons.
 
 ## Tools (54)
 
@@ -65,12 +65,12 @@ Nothing is guessed: `jlcpcb:C<code>` in the source decides the BOM part, the foo
 
 | Tool | Purpose |
 | --- | --- |
-| `stm32_ecad_init` | create `circuit/`, `kicad/`, `libs/`, `out/` under `hardware/` |
-| `stm32_ecad_build` | run `tsci build --kicad-project --svgs` with KiCad's bun |
-| `stm32_ecad_check` | ERC and DRC over the generated project, condensed with notes and DFM |
-| `stm32_ecad_libs` | extract embedded footprints/symbols into `hardware/libs` and register the tables |
-| `stm32_ecad_design` | nine-step pipeline including optional routing |
-| `stm32_ecad_step`, `stm32_ecad_export`, `stm32_ecad_package` | STEP; Gerber/drill/pos (pours are really re-filled through pcbnew before export, CPL shifted to the board origin, Y up); delivery zip with self-check |
+| `ecad_init` | create `circuit/`, `kicad/`, `libs/`, `out/` under `hardware/` |
+| `ecad_build` | run `tsci build --kicad-project --svgs` with KiCad's bun |
+| `ecad_check` | ERC and DRC over the generated project, condensed with notes and DFM |
+| `ecad_libs` | extract embedded footprints/symbols into `hardware/libs` and register the tables |
+| `ecad_design` | nine-step pipeline including optional routing |
+| `ecad_step`, `ecad_export`, `ecad_package` | STEP; Gerber/drill/pos (pours are really re-filled through pcbnew before export, CPL shifted to the board origin, Y up); delivery zip with self-check |
 | `ecad_layout_fix` | put workspace and project config files back where they belong |
 
 ### Schematic
@@ -83,36 +83,36 @@ Nothing is guessed: `jlcpcb:C<code>` in the source decides the BOM part, the foo
 | `ecad_sch_redraw` | re-draw: read → netlist → vendored builder writes a new schematic, with the 8 criteria and a pin-partition check (writes files; refuses to overwrite) |
 | `ecad_sch_review` | read, check, reconcile with `.ioc`, draft the configuration |
 | `ecad_sch_to_ioc` | convert connections into an `.ioc` draft with confidence |
-| `stm32_sch_draw` | hand-drawn layer: seed, wire, label, clone, move, remove, place |
-| `stm32_sch_edit` | instruction-based edits replayed after every build |
-| `stm32_sch_import` | absorb KiCad edits back into `index.circuit.tsx` by netlist diff |
-| `stm32_sch_sync` | add hand-placed parts to the board, footprints from libraries |
+| `ecad_sch_draw` | hand-drawn layer: seed, wire, label, clone, move, remove, place |
+| `ecad_sch_edit` | instruction-based edits replayed after every build |
+| `ecad_sch_import` | absorb KiCad edits back into `index.circuit.tsx` by netlist diff |
+| `ecad_sch_sync` | add hand-placed parts to the board, footprints from libraries |
 
 ### PCB and fabrication
 
 | Tool | Purpose |
 | --- | --- |
-| `stm32_pcb_place` | netlist-driven placement with courtyard gaps |
-| `stm32_pcb_autoroute` | KiCadRoutingTools routing, dry run by default, backup before apply |
-| `stm32_pcb_ortho` | diagonal-share check; lists long diagonals that could become L-shaped and what blocks them (read-only) |
-| `stm32_pcb_widen` | widen thin tracks toward the target width; lists the ones that do not fit, plan only until `apply` |
-| `stm32_pcb_route` | legacy nearest-neighbour router, kept for comparison |
-| `stm32_pcb_ipc` | official KiCad IPC; opens `pcbnew` and waits when KiCad is not running |
-| `stm32_pcb_render` | board SVG with layer toggles |
-| `stm32_pcb_gerber` | read exported Gerber and drill files back as one image |
-| `stm32_pcb_3d` | 3D preview PNG and GLB/STEP export; missing models are named |
-| `stm32_pcb_swap` | swap a footprint for a library part, keeping nets by pad number |
-| `stm32_mech` | outline size, mounting holes, edge distance, DXF export |
-| `stm32_stackup` | JLC stackups by copper count, widths for 50/90/100 ohm |
-| `stm32_impedance` | write impedance targets as `.kicad_dru` width/gap rules |
+| `ecad_pcb_place` | netlist-driven placement with courtyard gaps |
+| `ecad_pcb_autoroute` | KiCadRoutingTools routing, dry run by default, backup before apply |
+| `ecad_pcb_ortho` | diagonal-share check; lists long diagonals that could become L-shaped and what blocks them (read-only) |
+| `ecad_pcb_widen` | widen thin tracks toward the target width; lists the ones that do not fit, plan only until `apply` |
+| `ecad_pcb_route` | legacy nearest-neighbour router, kept for comparison |
+| `ecad_pcb_ipc` | official KiCad IPC; opens `pcbnew` and waits when KiCad is not running |
+| `ecad_pcb_render` | board SVG with layer toggles |
+| `ecad_pcb_gerber` | read exported Gerber and drill files back as one image |
+| `ecad_pcb_3d` | 3D preview PNG and GLB/STEP export; missing models are named |
+| `ecad_pcb_swap` | swap a footprint for a library part, keeping nets by pad number |
+| `ecad_mech` | outline size, mounting holes, edge distance, DXF export |
+| `ecad_stackup` | JLC stackups by copper count, widths for 50/90/100 ohm |
+| `ecad_impedance` | write impedance targets as `.kicad_dru` width/gap rules |
 
 ### Checks and cost
 
-`stm32_netgate`, `stm32_emc`, `stm32_pcb_layout`, `stm32_pcb_routing`, `stm32_pcb_links`, `stm32_power`, `stm32_bom`, `stm32_brief`, `stm32_symbol_footprint`, `stm32_ecad_verify`, `stm32_pcb_reference`, `stm32_pcb_bus`, `stm32_pcb_silk`, `stm32_pcb_candidates`, `stm32_pcb_escape`, `stm32_pcb_widen`, `stm32_pcb_diff`, `stm32_pcb_layers`.
+`ecad_netgate`, `ecad_emc`, `ecad_pcb_layout`, `ecad_pcb_routing`, `ecad_pcb_links`, `ecad_power`, `ecad_bom`, `ecad_brief`, `ecad_symbol_footprint`, `ecad_verify`, `ecad_pcb_reference`, `ecad_pcb_bus`, `ecad_pcb_silk`, `ecad_pcb_candidates`, `ecad_pcb_escape`, `ecad_pcb_widen`, `ecad_pcb_diff`, `ecad_pcb_layers`.
 
 ### Parts and datasheets
 
-`stm32_part_import`, `ecad_part_search` (a package token in the query such as `SOP8`/`SOT-23` is parsed out and ranked: matches first, unknown-package kept, mismatches last), `ecad_ds_fetch`, `ecad_ds_list`, `ecad_ds_lookup`, `ecad_pdf_read`.
+`ecad_part_import`, `ecad_part_search` (a package token in the query such as `SOP8`/`SOT-23` is parsed out and ranked: matches first, unknown-package kept, mismatches last), `ecad_ds_fetch`, `ecad_ds_list`, `ecad_ds_lookup`, `ecad_pdf_read`.
 
 ## Hardware console
 
@@ -153,7 +153,7 @@ The legacy `DSH_STM32_*` names are still read (the new name wins), and `~/.dsh-s
 - The router follows the JLC process floor (0.127 mm for 1-2 layers, 0.10 mm for 4+ layers, minus a 0.003 mm quantization margin); a uniform 0.2 mm class needs manual widening.
 - KiCad 10's IPC can write schematic items but cannot read them, so reading uses this plugin's own parser; "Update PCB from Schematic" still requires KiCad opened through the project manager.
 - 3D coverage depends on tscircuit output; missing models are reported instead of faked.
-- `hardware/schematic/` is the human drawing: builds never overwrite it, and it does not flow back into `circuit.tsx` unless `stm32_sch_import` is run.
+- `hardware/schematic/` is the human drawing: builds never overwrite it, and it does not flow back into `circuit.tsx` unless `ecad_sch_import` is run.
 - One active project per panel session.
 - Most thoroughly verified on Windows.
 

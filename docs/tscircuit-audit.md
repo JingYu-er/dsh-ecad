@@ -13,7 +13,7 @@
 
 | 文件:行 | 属于 | 具体作用 | 脱离 tscircuit 时要不要动 |
 |---|---|---|---|
-| src/tools/ecad.ts:6 | 文档 | 注释：`stm32_ecad_build 跑 tsci build：tsx → circuit.json + svg + 真 KiCad 工程` | 改 |
+| src/tools/ecad.ts:6 | 文档 | 注释：`ecad_build 跑 tsci build：tsx → circuit.json + svg + 真 KiCad 工程` | 改 |
 | src/tools/ecad.ts:10 | 文档 | 注释：`.kicad_sch / .kicad_pcb 由 tscircuit 生成，本层不直接改它们` | 改 |
 | src/tools/ecad.ts:217 | 文档 | 工具描述：用 KiCad 自带 bun 跑 tscircuit build | 改 |
 | src/tools/ecad.ts:265 | 两者 | 构建后打印 `circuit.json：<path>` | 改 |
@@ -105,7 +105,7 @@
 ### a. 现在的原理图是怎么来的
 
 1. **入口**：`hardware/circuit/*.circuit.tsx`（tscircuit 源码，唯一写者见 `src/engine/ecad/package.ts:85`；入口发现见 `src/engine/ecad/tsci.ts:311-315`、`design.ts:76`、`autobuild.ts:99`）。
-2. **构建**：`stm32_ecad_build` → `tsci build`，CLI 在 `circuit/node_modules/tscircuit/cli.mjs`（`src/engine/ecad/tsci.ts:195`；运行时会自动补 `tscircuit` 依赖，`runtime.ts:20/:249`）。
+2. **构建**：`ecad_build` → `tsci build`，CLI 在 `circuit/node_modules/tscircuit/cli.mjs`（`src/engine/ecad/tsci.ts:195`；运行时会自动补 `tscircuit` 依赖，`runtime.ts:20/:249`）。
 3. **产物路径**：`hardware/circuit/dist/<工程>/kicad/*.kicad_sch` 与 `*.kicad_pcb`（`src/engine/schematic/draw.ts:4` 原文：“tscircuit 每次 `ecad_build` 都重写 `hardware/circuit/dist/<工程>/kicad/*.kicad_sch`”）。
 4. **之后谁改它**：全是 `src/engine/ecad/tsci.ts` 构建收尾段——
    - `:230` `normalizeKicadProject()`（封装名归一化，可能复制官方封装）；

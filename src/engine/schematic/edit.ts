@@ -250,7 +250,7 @@ export function replaySchEditsTo(
   writeText: (file: string, text: string) => void = (file, text) => writeFileSync(file, text, "utf8"),
 ): SchReplayReport {
   if (kicadDir === "") {
-    return { applied: 0, skipped: 0, failed: [], notes: ["还没有构建产物：指令已存，下次 stm32_ecad_build 时重放"] };
+    return { applied: 0, skipped: 0, failed: [], notes: ["还没有构建产物：指令已存，下次 ecad_build 时重放"] };
   }
   let applied = 0;
   let skipped = 0;

@@ -7,7 +7,7 @@
 1. PCB 侧的 tscircuit 硬依赖只有三处：`tsci.ts:172 runTsciBuild` 的 bun + `node_modules/tscircuit/cli.mjs:202` 构建链、`pcb/netlist.ts:99 readCircuitNetlist` 读 `circuit.json`、`normalize.ts:238 normalizeKicadProject` 读 `cad_component.model_step_url`；其余 40+ 个 PCB 能力只吃 `.kicad_pcb` 文本或 `kicad-cli`。
 2. 真正难摘的不是「网表」，而是 circuit-json 独有的三样：`pcb_component.width/height`（`netlist.ts:24-26`）、`pcb_courtyard_rect`（`netlist.ts:124`）、以及**按端口出现顺序数出来的引脚号**（`netlist.ts:166-183`）；`pcb_trace` / `pcb_smtpad` 全仓 0 命中，说明本仓库从不读 tscircuit 的布线结果。
 3. `CircuitModel`（`netlist.ts:51`）已经是一层中性抽象，placement / power / place 只吃它；把它的**来源**从 `circuit.json` 换成「`kicad-cli` 网表 + `.kicad_pcb` 焊盘」即可，不需要动这层模型。
-4. 后处理组（krt 布线、dfm、checks/DRC、emc、stackup、gerber、mech、pos、silk、routing、reference、ipc、`stm32_pcb_place` 等）只要有人产出 `.kicad_pcb` 就全部可用，是脱钩的基础盘（第 3 节）。
+4. 后处理组（krt 布线、dfm、checks/DRC、emc、stackup、gerber、mech、pos、silk、routing、reference、ipc、`ecad_pcb_place` 等）只要有人产出 `.kicad_pcb` 就全部可用，是脱钩的基础盘（第 3 节）。
 5. 建议 4 阶段：先加「网表来源可切换」的最小增量（不改构建）→ 并行新增 `buildPcbFromNetlist` → 切默认并保留 legacy 开关 → 删 tscircuit 运行时与反向桥（第 5 节）。
 
 ## 1. PCB 相关模块里必须有 tscircuit 的位置
@@ -28,7 +28,7 @@
 | 封装预检 | `precheckFootprints`（调用点 `design.ts:81`、`src/tools/ecad.ts:322`） | 产物 | 读 `*.circuit.tsx` 源码判断封装可用性；函数本体在 `padprecheck.ts`（行号本轮未逐行确认） |
 | 面板镜像 | `src/engine/ecad/web-api.ts:1353/1359/2396/2405/2432` | 同上各层 | 分别镜像 `readCircuitNetlist` / `analyzePowerBudget` / `exportEmbeddedLibraries` / `runTsciBuild` / `checkDfm` |
 | 反向吸收（弱） | `absorbFromKicad` `src/engine/ecad/import.ts:364` | 产物 + 数据（可选） | `:370` `readImportState(boardFile)` 真正读的是 `.kicad_pcb`；`:383-391` 的 `circuit.json` 只用于「与上次构建比」的 diff（`diffImport:330` 读 `source_component.name` / `source_net.name`），文件缺失也能跑 |
-| 反向桥工具 | `stm32_sch_import` `src/tools/import-circuit.ts:98`（`SCH_IMPORT_TOOL:16`） | 产物 | `:132-133` `findLatestKicadBuild`；`:138` `circuitJsonFile=join(dirname(boardFile),..,circuit.json)`；`:139-144` `absorbFromKicad` |
+| 反向桥工具 | `ecad_sch_import` `src/tools/import-circuit.ts:98`（`SCH_IMPORT_TOOL:16`） | 产物 | `:132-133` `findLatestKicadBuild`；`:138` `circuitJsonFile=join(dirname(boardFile),..,circuit.json)`；`:139-144` `absorbFromKicad` |
 
 结论（代码证据）：真正**必须**有 tscircuit 的是「构建总线 + 运行时安装 + 网表读取 + 封装名归一化」四处；它们集中在 6 个文件：`tsci.ts`、`runtime.ts`、`autobuild.ts`、`design.ts`、`pcb/netlist.ts`、`normalize.ts`，外加两个工具入口（`tools/ecad.ts` 的构建/设计工具、`tools/import-circuit.ts`）。
 
@@ -75,8 +75,8 @@
 | ERC / DRC / STEP | `checks.ts:140` / `:149` / `:296` | `kicad-cli` | `checks.ts:9-15` |
 | 导库 | `libs.ts:85` / `:125` / `:225` / `:264` | 板/图文本 | — |
 | 焊盘合并 | `mergeCoincidentPads`（`padmerge.ts`；调用 `design.ts:121-131`、`src/tools/ecad.ts:339-354`） | 板文本 | 注释说明 tscircuit 的 footprint 不生成 port（`src/tools/ecad.ts:339`） |
-| `stm32_pcb_place` 落位 | `src/tools/pcb.ts:260-299` | 板文本 + 可选网表 | `:271-273` 读 `circuit.json`；`:276-277` `pickBoard`；`:294` 先 `.bak`；`:295-298` 写临时 py 调 pcbnew |
-| `stm32_power` 电流预算 | `src/tools/pcb.ts:1595-1632` | 板文本（网表可选） | `:1603-1607` `findLatestKicadBuild`；`:1611-1619` 网表存在才读，失败置 null；`:1625` `analyzePowerBudget` |
+| `ecad_pcb_place` 落位 | `src/tools/pcb.ts:260-299` | 板文本 + 可选网表 | `:271-273` 读 `circuit.json`；`:276-277` `pickBoard`；`:294` 先 `.bak`；`:295-298` 写临时 py 调 pcbnew |
+| `ecad_power` 电流预算 | `src/tools/pcb.ts:1595-1632` | 板文本（网表可选） | `:1603-1607` `findLatestKicadBuild`；`:1611-1619` 网表存在才读，失败置 null；`:1625` `analyzePowerBudget` |
 | EMC / 叠层 / 阻抗 / Gerber / 结构 / 坐标 / 丝印 / 走线风格 / 参考面 / 总线 / diff / 候选比较 / 逃逸 / 加宽 / 换封装 / IPC / 分层 SVG / 3D | `pcb/emc.ts`、`pcb/emc-deep.ts`、`pcb/stackup.ts`、`pcb/impedance.ts`、`pcb/gerber.ts`、`pcb/mech.ts`、`pcb/pos.ts`、`pcb/silk.ts`、`pcb/routing.ts`、`pcb/reference.ts`、`pcb/bus.ts`、`pcb/diff.ts`、`pcb/candidates.ts`、`pcb/escape.ts`、`pcb/widen.ts`、`pcb/swap.ts`、`pcb/ipc.ts`、`pcb/layers.ts`、`pcb/pcb-3d.ts`、`pcb/pcb-svg.ts`、`pcb/render3d.ts` | `.kicad_pcb` 或 `kicad-cli` | 该目录 46 个文件中，只有 `netlist.ts`、`placement.ts`、`power.ts` 涉及 `CircuitModel` |
 | 板 ↔ 图对账 | `src/engine/schematic/pcb.ts:104` `readPcb`、`:134` `crossCheckPcb` | 板文本 + 原理图模型 | 独立于 tscircuit，可作为 netgate 基础 |
 
@@ -109,7 +109,7 @@
 | `runEcadDesign` | `design.ts:66` | 仍是流水线编排，第 2 步 `:93 runTsciBuild` 换成 `buildPcbFromNetlist`，其余步骤（`:107-159`）不动 |
 | `findLatestKicadBuild`、`planEcadWorkspace`、`pcbOf`、`schOf` | `tsci.ts:392`、`:44`、`design.ts:107-108` | 目录约定不必变，但 `findKicadProject`（`tsci.ts:150-157`）要接受「没有 `circuit.json` 也算成功」 |
 | `exportEmbeddedLibraries` 的 workspace 参数 | `libs.ts:264` | 目前 type-only 依赖 `EcadWorkspace`（`libs.ts:15`），换成最小 `{ libsDir }` |
-| `stm32_pcb_place`、`stm32_power` 的网表获取段 | `src/tools/pcb.ts:271-273`、`:1611-1619` | 由「找 `circuit.json`」改为「网表优先、板文件兜底」 |
+| `ecad_pcb_place`、`ecad_power` 的网表获取段 | `src/tools/pcb.ts:271-273`、`:1611-1619` | 由「找 `circuit.json`」改为「网表优先、板文件兜底」 |
 
 ### 4.3 重写
 
@@ -121,7 +121,7 @@
 | 引脚号与引脚坐标 | `netlist.ts:166-183` + `:141-164` | 同左 | 改为从 `.kicad_pcb` 的 `pad` 读**真实 pad 号**与相对坐标（`schematic/pcb.ts:82` 有现成解析） |
 | 元件几何 | `netlist.ts:124`、`:24-26` | 同左 | 从封装库（`.kicad_mod`）读 body/courtyard 尺寸；读不到再退回焊盘包络 |
 | 自动构建判定 | `circuitDirty` / `decideAutoBuild` / `runAutoBuild` | `autobuild.ts:111`、`:140`、`:180` | 脏源从 `hardware/circuit/**` 换成 `hardware/schematic/**`（`.kicad_sch`）+ 网表 |
-| 构建工具入口 | `stm32_ecad_build` execute | `src/tools/ecad.ts:306-355` | 步骤换成「网表 → 建板 → 合并焊盘 → 导库」；`:339-354` 的焊盘合并**保留**（注释说明原因仍成立） |
+| 构建工具入口 | `ecad_build` execute | `src/tools/ecad.ts:306-355` | 步骤换成「网表 → 建板 → 合并焊盘 → 导库」；`:339-354` 的焊盘合并**保留**（注释说明原因仍成立） |
 | 封装预检 | `precheckFootprints` | `padprecheck.ts`（调用 `design.ts:81`、`src/tools/ecad.ts:322`） | 从「读 `.circuit.tsx` 源码」改成「读网表里的 footprint 名 + 封装库是否存在」 |
 
 ### 4.4 删除（或降级为 legacy 只读）
@@ -130,7 +130,7 @@
 | --- | --- | --- |
 | `RUNTIME_PACKAGES` 与安装分支 | `runtime.ts:20`、`:102-155` | 删（或留 `DSH_ECAD_TSCI=1` 时才走） |
 | husk `bun` / `tscircuit/cli.mjs` 检查 | `tsci.ts:191-202` | 删 |
-| `stm32_sch_import` 反向桥 | `src/tools/import-circuit.ts:98`（全家）、`import.ts:298-411` | 删：`.circuit.tsx` 不再存在时，`renderCircuitSource:298` 与 `absorbFromKicad:364` 无意义 |
+| `ecad_sch_import` 反向桥 | `src/tools/import-circuit.ts:98`（全家）、`import.ts:298-411` | 删：`.circuit.tsx` 不再存在时，`renderCircuitSource:298` 与 `absorbFromKicad:364` 无意义 |
 | `diffImport` 的 circuit-json 分支 | `import.ts:330-346` | 随反向桥一起删，或改成比对网表快照 |
 | `routingDisabled` / `--ignore-placement-drc` 分支 | `tsci.ts:207-214`、`design.ts:98`、`src/tools/ecad.ts:326` | 删：新链路不调 tscircuit 布线器 |
 | `circuit.json` 缺席即报错的文案 | `src/tools/pcb.ts:272`、`:1616`、`src/tools/import-circuit.ts:135` | 改文案 + 兜底 |
@@ -149,7 +149,7 @@
 | --- | --- | --- | --- |
 | P1（最小增量，不破坏现有构建） | 新增「从 `.kicad_pcb` 读网表」的兜底入口，`circuit.json` 存在时仍走老路 | `src/engine/ecad/pcb/netlist.ts`（新增 `readNetlistFromPcb`，复用 `schematic/pcb.ts:72 parsePcbText` 的解析）、`src/tools/pcb.ts:271-273`、`:1611-1619` | 引脚号语义变化：老路按端口顺序计数（`netlist.ts:166-183`），新路用真 pad 号 → `planPlacement` 的分区投票可能变；用「有 circuit.json 走老路」把影响关在开关后 |
 | P2（并行新增，不改默认） | 写出 `buildPcbFromNetlist`：`kicad-cli sch export netlist` + pcbnew python 落封装/网络/板框，先只供测试命令调用 | 新 `src/engine/ecad/pcb/build-from-netlist.ts`、`tsci.ts`（抽出 `buildPcb` 接口）、`schematic/netlist.ts:31`（封装名已在模型里） | 封装解析覆盖不足；pcbnew 无头模式在 Windows 下的稳定性；失败必须整段可跳过而不污染工程 |
-| P3（切默认 + 保留 legacy） | `runEcadDesign` 与 `stm32_ecad_build` 改为调用新入口，tscircuit 分支用 `DSH_ECAD_TSCI=1` 保留 | `design.ts:66-159`、`src/tools/ecad.ts:306-355`、`normalize.ts`（封装名映射改为库驱动）、`autobuild.ts:111-180` | 归一化失去数据源后 DRC/导库可能全红；需要一张「tscircuit: 名字 → lib:name」映射表兜底 |
+| P3（切默认 + 保留 legacy） | `runEcadDesign` 与 `ecad_build` 改为调用新入口，tscircuit 分支用 `DSH_ECAD_TSCI=1` 保留 | `design.ts:66-159`、`src/tools/ecad.ts:306-355`、`normalize.ts`（封装名映射改为库驱动）、`autobuild.ts:111-180` | 归一化失去数据源后 DRC/导库可能全红；需要一张「tscircuit: 名字 → lib:name」映射表兜底 |
 | P4（拆除） | 删 tscircuit 运行时安装、反向桥、`routingDisabled` 分支与面板镜像端点，只在文档里留迁移说明 | `runtime.ts:20/102`、`tsci.ts:191-214`、`import.ts:298-411`、`src/tools/import-circuit.ts`、`web-api.ts:1353-2432` | 老工程（仍以 `.circuit.tsx` 为源）无法再构建 → 需保留只读检测 + 明确迁移提示 |
 
 ## 6. 哪些是代码证据、哪些是推断

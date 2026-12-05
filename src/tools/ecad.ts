@@ -2,10 +2,10 @@
  * L3：电路设计工具（S97）——用 tscircuit 画板，用 kicad-cli 验收，导出 STEP。
  *
  * 四个工具的分工：
- *   stm32_ecad_init  一次性的工作区初始化（circuit/ 骨架与四个目录）
- *   stm32_ecad_build 跑 tsci build：tsx → circuit.json + svg + 真 KiCad 工程
- *   stm32_ecad_check 跑 kicad-cli ERC/DRC：把违规项收敛成结构化清单
- *   stm32_ecad_step  从 KiCad 板导出 STEP，并报告缺失的 3D 模型
+ *   ecad_init  一次性的工作区初始化（circuit/ 骨架与四个目录）
+ *   ecad_build 跑 tsci build：tsx → circuit.json + svg + 真 KiCad 工程
+ *   ecad_check 跑 kicad-cli ERC/DRC：把违规项收敛成结构化清单
+ *   ecad_step  从 KiCad 板导出 STEP，并报告缺失的 3D 模型
  *
  * 写者只有一个：`.kicad_sch` / `.kicad_pcb` 由 tscircuit 生成，本层不直接改它们。
  */
@@ -36,17 +36,17 @@ import { resolveProjectLayout } from "../engine/project-layout.js";
 import type { DshContext, JsonSchema, ToolExec } from "../types.js";
 import { envValue } from "../engine/env-compat.js";
 
-export const ECAD_INIT_TOOL = "stm32_ecad_init";
-export const ECAD_DESIGN_TOOL = "stm32_ecad_design";
-export const ECAD_BUILD_TOOL = "stm32_ecad_build";
-export const ECAD_CHECK_TOOL = "stm32_ecad_check";
-export const ECAD_STEP_TOOL = "stm32_ecad_step";
-export const ECAD_LIBS_TOOL = "stm32_ecad_libs";
-export const ECAD_EXPORT_TOOL = "stm32_ecad_export";
+export const ECAD_INIT_TOOL = "ecad_init";
+export const ECAD_DESIGN_TOOL = "ecad_design";
+export const ECAD_BUILD_TOOL = "ecad_build";
+export const ECAD_CHECK_TOOL = "ecad_check";
+export const ECAD_STEP_TOOL = "ecad_step";
+export const ECAD_LIBS_TOOL = "ecad_libs";
+export const ECAD_EXPORT_TOOL = "ecad_export";
 /** 交付包身份复核：逐成员哈希、路径、清单一致性。 */
-export const ECAD_VERIFY_TOOL = "stm32_ecad_verify";
+export const ECAD_VERIFY_TOOL = "ecad_verify";
 
-export const ECAD_PACKAGE_TOOL = "stm32_ecad_package";
+export const ECAD_PACKAGE_TOOL = "ecad_package";
 
 const fileSizeSchema: JsonSchema = {
   type: "object",
@@ -907,7 +907,7 @@ export function registerEcadTools(ctx: DshContext): void {
         const workspace = workspaceOf(project.dir);
         file = newestBundle(workspace.outDir);
         if (file === "") {
-          return { ...EMPTY_BUNDLE, error: "out 目录里还没有整包 zip：先跑 stm32_ecad_export 并给 bundle: true" };
+          return { ...EMPTY_BUNDLE, error: "out 目录里还没有整包 zip：先跑 ecad_export 并给 bundle: true" };
         }
       }
       const report = await verifyBundle(file);

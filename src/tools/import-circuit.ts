@@ -13,7 +13,7 @@ import { findLatestKicadBuild, planEcadWorkspace } from "../engine/ecad/tsci.js"
 import { resolveProjectDir } from "./project-dir.js";
 import type { DshContext, TextPart, ToolDefinition, ToolExec } from "../types.js";
 
-export const SCH_IMPORT_TOOL = "stm32_sch_import";
+export const SCH_IMPORT_TOOL = "ecad_sch_import";
 
 interface ImportRenderValue {
   ok: boolean;
@@ -132,7 +132,7 @@ export function registerImportTools(ctx: DshContext): void {
       const latest = findLatestKicadBuild(workspace);
       const boardFile = args.boardFile !== undefined && args.boardFile !== "" ? args.boardFile : latest.ok ? latest.pcbFile : "";
       if (boardFile === "" || !existsSync(boardFile)) {
-        return { ...empty, error: "还没有 .kicad_pcb：先跑一次 stm32_ecad_build，或在 KiCad 里存一次板子", projectDir: resolved.projectDir };
+        return { ...empty, error: "还没有 .kicad_pcb：先跑一次 ecad_build，或在 KiCad 里存一次板子", projectDir: resolved.projectDir };
       }
       const sourceFile = args.sourceFile !== undefined && args.sourceFile !== "" ? args.sourceFile : join(workspace.circuitDir, "index.circuit.tsx");
       const circuitJsonFile = join(dirname(boardFile), "..", "circuit.json");
