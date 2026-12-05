@@ -1,3 +1,14 @@
+### 二百六十六、IPC 的第一句失败信息，要带版本（S272）
+
+判断：`stm32_pcb_ipc` 在这里只回一句 `ApiError: … no handler available for request of type kiapi.common.commands.GetOpenDocuments`。翻 kipy 才看清 `get_board()` 内部就是 `get_open_documents()`，所以这句话既可能是「没开 PCB 编辑器」，也可能是「这版 KiCad 没注册这条命令」（同一份 build 上 `GetDocumentModifiedState` 也缺 handler）。两者下一步完全不同，而原来的失败信息里没有版本，分不出来。
+
+改法：脚本先 `kicad_version()` 再取板；取板失败交给新的 `no_board()` 分类——`connect`/`refused` 仍是「连不上 IPC」，`no handler` 单独归一类，写成「KiCad IPC 可达（版本 X），但取不到可操作的 PCB 文档」，并给出替代路径（`stm32_pcb_3d` / `stm32_ecad_check` / `stm32_pcb_render`）。脚本对外的「stdout 一行 JSON」契约不变，TS 侧不用改。
+
+教训：客户端拿到的错误串是服务端的原话，别直接往上透传——先分开「能连上但拿不到东西」与「连不上」，再谈原因；版本号要在一开始取，否则它总出现在你走不到的那一段。
+
+证据：`npx tsc -p tsconfig.json` exit 0；`node test/ipc-script-units.test.mjs` 3/3；全量 52 套件 0 失败；导出的脚本经 KiCad 自带 `python -m py_compile` 通过。
+
+
 ### 二百六十五、面板事实源：从 circuit.json 到「原理图 + 网表」（S267）
 
 判断：建板默认来源切到原理图导网表之后，面板唯一的内容入口 `/ecad/bom` 仍写死读 `circuit.json`，于是「没跑 tscircuit」与「面板空白」被绑在一起。问题不在概览页（`/ecad` 的 latest 在网表建板下正常），而在 BOM 这一条读数据的路。
