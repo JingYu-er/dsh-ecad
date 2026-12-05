@@ -73,7 +73,9 @@ function schOf(kicadDir: string): string {
  */
 function findSourceSchematic(workspace: EcadWorkspace, explicit?: string): string {
   if (explicit !== undefined && explicit !== "" && existsSync(explicit)) return explicit;
-  const roots = [join(workspace.root, "hardware", "schematic"), join(workspace.root, "hardware"), workspace.kicadDir];
+  // root 本身就是 hardware/（planEcadWorkspace 的约定），不能再拼一层 hardware，
+  // 否则标准布局（项目/hardware/D_NFC.kicad_sch）永远找不到图，auto 会悄悄退回旧路。
+  const roots = [join(workspace.root, "schematic"), workspace.root, workspace.kicadDir];
   for (const root of roots) {
     if (!existsSync(root)) continue;
     const files = readdirSync(root).filter((name) => name.endsWith(".kicad_sch"));
@@ -101,7 +103,7 @@ function embeddedCandidates(workspace: EcadWorkspace, keep: string): string[] {
 
 /**
  * 构建来源（S257）：`netlist` 强制走网表；`tscircuit` 强制旧路；`auto` 有原理图就走网表。
- * 默认（未设置）保持 tscircuit——默认切换要有插件运行时里的整套验证，这一层只负责把「选哪条路」变成可测的纯函数。
+ * 未设置按 auto（S261 起默认走网表），这一层只负责把「选哪条路」变成可测的纯函数。
  */
 /**
  * 网表建板的结果是否直接采用（S261）。

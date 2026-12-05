@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { choosePcbSource, netlistAcceptance } from "../lib/engine/ecad/design.js";
 import { buildBoardFromSchematic, exportSchematicNetlist, fillZones } from "../lib/engine/ecad/pcb/netlist-board.js";
+import { planEcadWorkspace } from "../lib/engine/ecad/tsci.js";
 
 const FIXTURE = new URL("./fixtures/kicad-10-d-nfc/pcb-netlist.net", import.meta.url);
 
@@ -56,19 +57,27 @@ function scratch() {
 test("来源选择：有原理图默认网表，没有回退 tscircuit，netlist 强制", () => {
   const dir = scratch();
   try {
-    const workspace = { root: dir, kicadDir: join(dir, "hardware", "kicad"), circuitDir: join(dir, "hardware", "circuit") };
+    // 用生产的规划函数造 workspace：root 就是 hardware/。手拼 workspace 会掩盖「root 再拼一层 hardware」
+    // 这类错位——S268 就是这么发现 auto 在真实布局里永远找不到图、悄悄走旧路的。
+    const workspace = planEcadWorkspace(dir, "");
+    assert.equal(workspace.root, join(dir, "hardware"));
     assert.equal(choosePcbSource(workspace, undefined), "tscircuit");
     assert.equal(choosePcbSource(workspace, ""), "tscircuit");
     assert.equal(choosePcbSource(workspace, "auto"), "tscircuit");
     assert.equal(choosePcbSource(workspace, "netlist"), "netlist");
     assert.equal(choosePcbSource(workspace, "TSCIRCUIT"), "tscircuit");
-    mkdirSync(join(dir, "hardware"), { recursive: true });
-    writeFileSync(join(dir, "hardware", "D_NFC.kicad_sch"), "(kicad_sch)\n");
+    // 标准布局：图直接放在 hardware/ 根，hardware/kicad 还不存在（首次设计就是这样）。
+    mkdirSync(workspace.root, { recursive: true });
+    writeFileSync(join(workspace.root, "D_NFC.kicad_sch"), "(kicad_sch)\n");
     assert.equal(choosePcbSource(workspace, "auto"), "netlist");
     assert.equal(choosePcbSource(workspace, "tscircuit"), "tscircuit");
     // 未设置按 auto：有原理图就该走网表，不再是「默认 tscircuit」（S261）。
     assert.equal(choosePcbSource(workspace, undefined), "netlist");
     assert.equal(choosePcbSource(workspace, "unknown-value"), "netlist");
+    // hardware/schematic 是画出来的手绘层，优先级高于 hardware 根（findSourceSchematic 的第一站）。
+    mkdirSync(join(workspace.root, "schematic"), { recursive: true });
+    writeFileSync(join(workspace.root, "schematic", "root.kicad_sch"), "(kicad_sch)\n");
+    assert.equal(choosePcbSource(workspace, "auto"), "netlist");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
