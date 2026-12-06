@@ -12,7 +12,7 @@
 
 import { readFileSync } from "node:fs";
 
-import { parenBlocks } from "./emc.js";
+import { parseBoardModel } from "./board-model.js";
 import { inferVoltage } from "./power.js";
 
 /** 一块板上一个焊盘的网络与绝对坐标。 */
@@ -202,88 +202,64 @@ interface Parsed {
 }
 
 function parseBoard(text: string): Parsed {
-  // 顶层块取不到就是文件截断或根本不是板子：此时回空报告比回「一切正常」安全。
-  if (!text.includes("(kicad_pcb") || parenBlocks(text, "kicad_pcb").length === 0) {
-    throw new Error("没有找到完整的 (kicad_pcb 块，文件可能被截断");
-  }
-  const nets = new Map<string, string>();
-  for (const block of parenBlocks(text, "net")) {
-    const m = /^\(net (\d+) "([^"]*)"\)$/u.exec(block.trim());
-    if (m !== null) nets.set(m[1] as string, m[2] as string);
-  }
+  // 板级解析统一走 board-model（S292 C5）：这里只把模型投影成本模块要的形状，口径与旧实现逐项对齐。
+  const model = parseBoardModel(text, "");
+  if (!model.ok) throw new Error(model.error === "" ? "没有找到完整的 (kicad_pcb 块，文件可能被截断" : model.error);
+  const nets = new Map<string, string>(model.netNames);
+  // 声明表里查不到的编号退化成 "#编号"：旧实现靠它把「有编号没名字」的网络仍然分成互不相同的组。
   const nameOf = (raw: string): string => nets.get(raw) ?? "#" + raw;
 
   const padByNet = new Map<string, LinkPad[]>();
   const parts: { ref: string; value: string; pads: LinkPad[] }[] = [];
-  for (const block of parenBlocks(text, "footprint")) {
-    const ref = first(block, /\(property "Reference" "([^"]+)"/u) ?? first(block, /\(fp_text reference "([^"]+)"/u) ?? "";
-    const value = first(block, /\(property "Value" "([^"]+)"/u) ?? first(block, /\(fp_text value "([^"]+)"/u) ?? "";
-    const at = /\(at ([-\d.]+) ([-\d.]+)(?: ([-\d.]+))?\)/u.exec(block);
-    if (at === null) continue;
-    const fx = Number(at[1]);
-    const fy = Number(at[2]);
-    const fr = Number(at[3] ?? "0");
-    const pads: LinkPad[] = [];
-    for (const padBlock of parenBlocks(block, "pad")) {
-      const number = first(padBlock, /^\(pad "([^"]*)"/u);
-      const net = first(padBlock, /\(net (\d+)/u);
-      const padAt = /\(at ([-\d.]+) ([-\d.]+)(?: ([-\d.]+))?\)/u.exec(padBlock);
-      if (number === null || net === null || padAt === null) continue;
-      const point = rotate(Number(padAt[1]), Number(padAt[2]), fr);
-      const pad: LinkPad = { ref, number, net: nameOf(net), x: fx + point.x, y: fy + point.y };
-      pads.push(pad);
-      const list = padByNet.get(pad.net) ?? [];
-      list.push(pad);
-      padByNet.set(pad.net, list);
-    }
-    if (pads.length > 0) parts.push({ ref, value, pads });
+  const partOf = new Map<string, { ref: string; value: string; pads: LinkPad[] }>();
+  for (const footprint of model.footprints) {
+    if (partOf.has(footprint.ref)) continue;
+    const part = { ref: footprint.ref, value: footprint.value, pads: [] as LinkPad[] };
+    partOf.set(footprint.ref, part);
+    parts.push(part);
+  }
+  for (const pad of model.pads) {
+    // 旧实现只认 `(net 13)` 这种数字写法，写成 `(net "GND")` 的焊盘会被跳过，这里照旧。
+    if (pad.netId === "") continue;
+    const part = partOf.get(pad.ref);
+    if (part === undefined) continue;
+    const link: LinkPad = { ref: pad.ref, number: pad.number, net: nameOf(pad.netId), x: pad.x, y: pad.y };
+    part.pads.push(link);
+    const list = padByNet.get(link.net) ?? [];
+    list.push(link);
+    padByNet.set(link.net, list);
   }
 
   const segments: LinkSegment[] = [];
-  for (const block of parenBlocks(text, "segment")) {
-    const start = /\(start ([-\d.]+) ([-\d.]+)\)/u.exec(block);
-    const end = /\(end ([-\d.]+) ([-\d.]+)\)/u.exec(block);
-    const layer = first(block, /\(layer "?([^)"]+)"?\)/u);
-    const net = first(block, /\(net (\d+)/u);
-    if (start === null || end === null || layer === null || net === null) continue;
-    segments.push({
-      net: nameOf(net),
-      layer,
-      x1: Number(start[1]),
-      y1: Number(start[2]),
-      x2: Number(end[1]),
-      y2: Number(end[2]),
-    });
+  for (const track of model.tracks) {
+    // 旧实现只读 `(segment …)` 块：圆弧不参与长度对比，没写网络的段也跳过。
+    if (track.isArc || track.netId === "") continue;
+    segments.push({ net: nameOf(track.netId), layer: track.layer, x1: track.x1, y1: track.y1, x2: track.x2, y2: track.y2 });
   }
 
   const viaCountByNet = new Map<string, number>();
-  for (const block of parenBlocks(text, "via")) {
-    const net = first(block, /\(net (\d+)/u);
-    if (net === null) continue;
-    const name = nameOf(net);
+  for (const via of model.vias) {
+    if (via.netId === "") continue;
+    const name = nameOf(via.netId);
     viaCountByNet.set(name, (viaCountByNet.get(name) ?? 0) + 1);
   }
 
   const zones: { net: string; layer: string }[] = [];
-  for (const block of parenBlocks(text, "zone")) {
-    const net = first(block, /\(net (\d+)/u);
-    const layer = first(block, /\(layer "?([^)"]+)"?\)/u);
-    if (net !== null && layer !== null) zones.push({ net: nameOf(net), layer });
+  for (const zone of model.zones) {
+    if (zone.netId === "" || zone.layer === "") continue;
+    zones.push({ net: nameOf(zone.netId), layer: zone.layer });
   }
 
-  const layersBlock = parenBlocks(text, "layers")[0] ?? "";
-  const copperLayers = new Set(
-    [...layersBlock.matchAll(/"((?:F|B|In\d+)\.Cu)"/gu)].map((m) => m[1] as string),
-  ).size;
-
+  // 旧实现按 layers 块里 F/B/InN.Cu 的去重个数算铜层数，一个都没解析到就按双层板处理。
+  const copper = new Set(model.copperLayers.filter((name) => /^(?:F|B|In\d+)\.Cu$/u.test(name)));
   return {
-    copperLayers: copperLayers === 0 ? 2 : copperLayers,
+    copperLayers: copper.size === 0 ? 2 : copper.size,
     netNames: [...nets.values()].filter((name) => name !== ""),
     padByNet,
     segments,
     viaCountByNet,
     zones,
-    parts,
+    parts: parts.filter((part) => part.pads.length > 0),
   };
 }
 
@@ -448,19 +424,6 @@ function pairSuffix(name: string): { base: string; polarity: "P" | "N" } | null 
   if (/CANH$/u.test(name)) return { base: name.slice(0, -4), polarity: "P" };
   if (/CANL$/u.test(name)) return { base: name.slice(0, -4), polarity: "N" };
   return null;
-}
-
-function first(text: string, pattern: RegExp): string | null {
-  const m = pattern.exec(text);
-  return m === null ? null : (m[1] as string);
-}
-
-function rotate(dx: number, dy: number, deg: number): { x: number; y: number } {
-  if (deg === 0) return { x: dx, y: dy };
-  const rad = (deg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  return { x: dx * cos + dy * sin, y: -dx * sin + dy * cos };
 }
 
 function distance(a: LinkPad, b: LinkPad): number {

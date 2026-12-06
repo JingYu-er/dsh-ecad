@@ -1,4 +1,4 @@
-# 原理图 / PCB 改进计划状态（截至 S291）
+# 原理图 / PCB 改进计划状态（截至 S292）
 
 这份文档回答一件事：`01-六阶段` 与 `T0–T7` 里，哪些已经落地并有验收证据，哪些还没做、缺的是什么。结论只引用仓库里能复跑的命令与数字，不写「应该可以」。
 
@@ -21,6 +21,7 @@
 | 消费面脱离 circuit.json（S267） | `pcb/place-source.ts`：摆放先看 `circuit.json`，没有就用原理图导出的网表折成 `PlacePlan`；`netgate.ts` 加 `dataSource`（schematic / hand / none）；`brief.ts`、`fabrication.ts` 的 BOM 回退原理图；`web-api.ts` 面板 BOM 双来源 | `place-source` 8 条、`netgate-schematic` 4 条、`web-api-source` 3 条；全量套件与 tsc 全绿 |
 | BOM 脱离 circuit.json | `bom.ts` 的 `buildBomFromParts`；`ecad_bom` 在 `readBom` 失败时改读原理图 | `node test/bom-units.test.mjs` 4 条；缺立创编号的行如实计数并在备注里写来源 |
 | 拆 tools/pcb.ts（S291） | `src/tools/pcb/` 六个 part（place / render / checks / power / docs / edit）+ `names.ts` + `shared.ts`；`src/tools/pcb.ts` 只剩 53 行聚合器 | `node test/run-units.mjs` **521 条全绿**；`npx tsc --noEmit` 0；工具名 / 描述 / schema 未变（`tool-contract-units` 的 54 条 GOLDEN 未改） |
+| 七个模块共用一个板级模型（S292） | `src/engine/ecad/pcb/board-model.ts` 一份 `parseSexpr` 读板；`scene.ts` 改为投影；`diff` / `emc-deep` / `links` / `reference` / `silk` 五个私有解析器全部改调；顺带修正焊盘绝对角与丝印旋转 | `node test/run-units.mjs` **521 条全绿**；三块板七入口快照逐数组比对（tracks/vias/zones/outline/refs/bbox/notes 全同，只剩两处 bug 修正）；`npx tsc --noEmit` 0 |
 
 | 工具统一 `ecad_` 前缀（S276） | 43 个 `stm32_*` 改名，`stm32_ecad_*` 折成 `ecad_*`；codemod 改 38 文件 400 处，`lib/` 由 `npm run build` 重生成 | `node test/run-units.mjs` 356 条；`src` 无 `_TOOL = "stm32_`；README 与注册集合仍双向一致 |
 | 工具契约与规则落位（S278） | `tools/ecad.ts` 补 `points`/`unconnected`；`tools/pcb.ts` 补 netgate 的 `hand`、8 处 `output.render` 改两参数、autoroute 规则目录改成板子所在目录并补兄弟 `.kicad_pro` | `node test/run-units.mjs` 356 条全绿；snake-console 实测 krt `openNets=0`，DRC 494→57（0 unconnected） |

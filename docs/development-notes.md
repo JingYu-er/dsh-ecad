@@ -1,3 +1,23 @@
+### 二百八十四、七个模块共用一个板级模型：一处解析、五处投影（S292）
+
+判断：审计 C5 的原文是「七个模块各自再解析一遍 `.kicad_pcb`」。逐行核过之后真相更糟：五个私有解析器（`diff` / `emc-deep` / `links` / `reference` / `silk`）根本没用仓库里的 s-expr 解析器，而是各自正则扫描 + 手写括号配平；括号工具也不统一——`diff.ts` / `reference.ts` / `silk.ts` 各内建一份 `blocks()`，`emc-deep.ts` / `links.ts` 调 `emc.ts` 的 `parenBlocks()`（`indexOf("(" + head)`，没有词边界，`(zone` 会命中 `(zone_connect)`），`reference.ts` / `coverage.ts` 又是一份带 `\b` 的正则。同一块板子的焊盘坐标、网络名、铺铜填充在不同体检里能得出不同答案，靠测试碰巧对齐。
+
+改法：
+- 新建 `src/engine/ecad/pcb/board-model.ts`：一份 `parseSexpr` 读全板，导出 `BoardModel`（copperLayers / netNames / footprints / pads / tracks / vias / zones / silk / graphics / texts / notes）与 `parseBoardModel` / `readBoardModel`。封装内坐标与旋转在模型层就叠加好；`netOf` 兼容 `(net "GND")` / `(net 13)` / `(net 13 "GND")` 三种写法；zone 的每个 fill 取自己的层、回退 zone 的层；「铺铜只有轮廓没有填充」在 `notes` 里点名，提示先 refill 再体检。
+- `scene.ts` 改成纯投影（导出面一字未变），`diff.ts` / `emc-deep.ts` / `links.ts` / `reference.ts` / `silk.ts` 五个私有 `parseBoard` 全部改调 `parseBoardModel`，各自保留原输出口径（谁只用 `filled_polygon`、谁把 `(net "GND")` 记空串、谁的网络名查不到就回数字串——都按原样，不「顺手统一」）。
+- `reference.ts` 的铜层顺序仍来自 `coverageOf(text)`（相邻平面判断依赖声明顺序），只把焊盘/走线/铺铜换成共享模型。
+
+顺带修掉两处旧实现算错、被共享模型纠正的地方：
+- **焊盘角**：旧 `scene.ts` 写 `transform.rotation + padAt.rotation`，而 KiCad 文件里的 pad 角是**绝对角**（`D_NFC.kicad_pcb` 里 30° 封装的 pad 也写 30°），旋转器件被画成双倍角。D_NFC 上 146 个 pad 的 `scene.pads[].rotation` 因此改变。
+- **丝印旋转**：旧 `silk.ts` 的 `numbers()` 正则只有两组捕获，`const frot = at[2] ?? 0` 实际取到的是「第二个 `(at …)` 的 y」，旋转封装的丝印整块按 0° 画。改成共享模型后 D_NFC 的 `silk.findings` 4→10（`overPad` 4→10）、snake 两块板的 `findings[].at.x/y` 各 10 处位移——旧值不是「另一个正确结果」，是漏报/错位。几何证据：D22 丝印边 `(start -1.685 -0.96)(end -1.685 0.96)` 绕 30° 后从 `(193.393, 65.148)` 到 `(194.353, 66.811)`，pad1 中心 `(194.520, 65.606)`、按绝对角的外接框 x∈[193.75,195.29]、y∈[64.76,66.46]，线段在 x=193.75 处 y≈65.77 确实压进框内。
+- 另：`parseCopperLayers` 不再只认 `(0 "F.Cu" signal)`，裸原子 `(layers "F.Cu" "In1.Cu" "B.Cu")` 也认——手写夹具这么写时铜层数会掉回兜底 2，相邻平面判断跟着错。
+
+C6（十余份 `EMPTY_*` 各写一遍）本轮**不做**，因为实测前提偏弱：全仓 22 处 `EMPTY_*`，每处都是自己报告类型的完整默认值（`diff.findings[]`、`silk.hits{}`、`layout.decap{}` 等字段互不相同），真正重复的只有 `ok:false` + `error:""` 两个字段（`notes: []` 有 13 处）。抽公共 helper 要么写泛型 + 断言、要么每个类型再列一遍字段，收益 22 行、成本是 22 个文件的 diff 噪声——按「不做、留证据」处理。
+
+证据：三块板（D_NFC / snake_handheld / snake_handheld.norm.auto）改动前后各跑一遍七入口快照（`tmp/board-baseline.mjs`，28.6 万字节），按数组多重集 + 坐标 round 1e-6 比较：`tracks / vias / zones / outline / refs / copperLayers / innerTracks / arcs / bbox / notes` 三块板全部相同；只剩 `D_NFC.scene.pads[].rotation`（146 处，上面那条绝对角修正）、三块板的 `scene.silk[].x1/x2/y1/y2`（圆顶点相位，1e-6 内等价）与 `silk.findings`（上面那条丝印旋转修正）。`npx tsc --noEmit` 0；`npm run build` 573.0 KB；`node test/run-units.mjs` **521 条全绿**。
+
+教训：① 「七个模块各自解析」的真实成本不是重复代码，而是**口径漂移**——同一块板在不同体检里焊盘角可以一个 30°、一个 60°；② 共享模型落地的正确姿势是先抓基线再动刀，且验收口径要写清「允许浮点末位差异」而不是「看起来一样」；③ 迁移时别「顺手统一」：五个消费方的口径差异（size 有无、arc 要不要、网络名查不到回空串还是回编号）先原样保留，是否统一是另一个决定。
+
 ### 二百八十三、拆 tools/pcb.ts：4143 行 → 53 行聚合器 + 6 个 part（S291）
 
 判断：`src/tools/pcb.ts` 一个文件注册 28 个工具、4143 行，改任何一个工具都要在四千行里定位，diff 评审和并行改动都没法做。审计把它列在 P3，理由是它不影响正确性、只影响可维护性——所以这一步只搬不改：工具清单、工具名、描述、参数 schema、注册顺序全部保持原样。

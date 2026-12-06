@@ -1011,7 +1011,7 @@ const SCENE_BOARD = `(kicad_pcb (version 20241229) (generator circuit-json-to-ki
     (property "Reference" "U1" (at 0 -2 0))
     (fp_text reference "U1" (at 0 -2 0) (layer F.SilkS) (effects (font (size 1 1))))
     (fp_line (start -1 0) (end 1 0) (width 0.15) (layer F.SilkS))
-    (pad "1" smd rect (at 2 0 0) (size 1 2) (layers F.Cu F.Mask))
+    (pad "1" smd rect (at 2 0 180) (size 1 2) (layers F.Cu F.Mask))
     (pad "2" smd circle (at 0 2 0) (size 0.6 0.6) (layers F.Cu F.Mask)))
   (segment (start 0 0) (end 5 0) (width 0.25) (layer F.Cu) (net 1))
   (segment (start 0 1) (end 5 1) (width 0.25) (layer B.Cu) (net 1))
