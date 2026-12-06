@@ -114,6 +114,11 @@ function sliceRecord(source: string, libId: string): string | null {
   }
 }
 
+/** 供外部按名字切片的稳定入口：边界由 parseSexpr 复核，不靠正则猜（emit 的 powerOutPins 用它）。 */
+export function sliceSymbolRecord(source: string, libId: string): string | null {
+  return sliceRecord(source, libId);
+}
+
 /** 只改记录头部的名字；内部单元名本来就是裸名。 */
 function renameRecord(record: string, libId: string, bare: string): string {
   const head = `(symbol "${libId}"`;

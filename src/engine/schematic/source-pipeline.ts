@@ -67,14 +67,14 @@ function sampleOf(endpoints: readonly string[]): string {
 }
 
 /**
- * 源声明的端点集合取自写图模型而不是原始 nets：
- * 单端点且 noConnect 的网络被 sourceToEmitModel 有意排除（写出器只画两端以上的网络），
- * 拿原始 nets 去对账会把这些脚永远算成「缺失」，把真实问题淹掉。
+ * 源声明的端点集合取自写图模型而不是原始 nets。
+ * 单端点网络不算连接：noConnect 的脚本来就没打算接，算进「声明」会让它永远显示成「缺失」。
  * 以 # 开头的虚拟器件（电源符号）两边编号不稳定，与 netlist 的分区对账口径保持一致，不参与比对。
  */
 function declaredEndpoints(model: EmitModel): Set<string> {
   const declared = new Set<string>();
   for (const net of model.nets) {
+    if (net.pins.length < 2) continue;
     for (const endpoint of net.pins) {
       if (endpoint.startsWith("#")) continue;
       declared.add(endpoint);
@@ -83,9 +83,15 @@ function declaredEndpoints(model: EmitModel): Set<string> {
   return declared;
 }
 
+/**
+ * 图上端点只取「真正连起来的」网络：回读把每个没接线的脚也报成一条单脚网络，
+ * 那是 KiCad 的「这段没连」记账，不是连接。算进来会让每个未用脚都变成「多出的端点」，
+ * 真实问题（声明了却没接上）反而被这堆噪声埋掉。
+ */
 function writtenEndpoints(snapshot: SchematicSnapshot): Set<string> {
   const written = new Set<string>();
   for (const net of snapshot.nets) {
+    if (net.pins.length < 2) continue;
     for (const endpoint of net.pins) {
       if (endpoint.startsWith("#")) continue;
       written.add(endpoint);

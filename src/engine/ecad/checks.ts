@@ -6,7 +6,7 @@
  * 管子进程，不需要再引入一层 MCP 协议。
  */
 
-import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { SubprocessService } from "../../types.js";
@@ -132,6 +132,32 @@ function tail(text: string, limit = 1200): string {
 }
 
 /**
+ * 删掉上一轮报告。抽出来是为了可测：kicad-cli 超时或崩溃时不写新报告，
+ * 目录里残留的旧 `erc.json`/`drc.json` 会被当成这一轮的结果（S290 的错判来源）。
+ */
+export function clearStaleReport(reportPath: string): void {
+  if (reportPath === "") return;
+  rmSync(reportPath, { force: true });
+}
+
+/**
+ * 报告保鲜判定：超时或报告缺失/空白一律返回 ""（= 未刷新），绝不返回上一轮内容。
+ *
+ * `timedOut` 与「文件在不在」是两道独立的门：进程被杀时文件可能正好是上一轮留下的，
+ * 所以先看超时，再看文件；两者都不通过才允许解析。
+ */
+export function freshReportText(reportPath: string, timedOut: boolean): string {
+  if (timedOut || reportPath === "") return "";
+  if (!existsSync(reportPath)) return "";
+  try {
+    const text = readFileSync(reportPath, "utf8");
+    return text.trim() === "" ? "" : text;
+  } catch {
+    return "";
+  }
+}
+
+/**
  * 跑 `kicad-cli sch erc`。
  *
  * 报告文件名用固定的 `drc/erc.json` 形式落在 `<kicadDir>/checks/`，方便面板与
@@ -171,6 +197,8 @@ async function runReport(
   const checksDir = join(dirname(file), "checks");
   if (!existsSync(checksDir)) mkdirSync(checksDir, { recursive: true });
   const reportPath = join(checksDir, command + ".json");
+  // 先删旧报告再跑：否则超时/崩溃时读到的就是上一轮的结果。
+  clearStaleReport(reportPath);
 
   const argv = [
     toolchain.kicadCli,
@@ -194,8 +222,21 @@ async function runReport(
 
   let raw = "";
   let findings: KicadFinding[] = [];
+  const fresh = freshReportText(reportPath, outcome.timedOut);
+  if (fresh === "") {
+    // 报告没有刷新：这次检查没有结论，不能说「0 错误」，也不能沿用旧报告。
+    return {
+      ok: false,
+      error: command.toUpperCase() + " 超时，报告未刷新：kicad-cli 没有写出 " + reportPath + "（不沿用上一轮结果）",
+      file,
+      reportPath,
+      summary: empty,
+      raw: "",
+      notes: [...notes, "已删除上一轮报告；本轮没有新报告，结果不可用"],
+    };
+  }
   try {
-    raw = existsSync(reportPath) ? readFileSync(reportPath, "utf8") : "";
+    raw = fresh;
     if (raw !== "") {
       if (command === "erc") {
         const parsed = JSON.parse(raw) as ErcReport;

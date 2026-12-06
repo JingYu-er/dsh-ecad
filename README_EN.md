@@ -5,7 +5,7 @@
 
 Hardware-side DSH plugin for STM32 projects: schematics, PCB, fabrication files, cost and checks. It is the sibling of the firmware plugin `dsh-stm32`; the two exchange facts through `<project>/dsh/mcu.json`, their tool names do not overlap, and both can be installed together.
 
-Scope runs from "write a `source.project.json` (or a hand-drawn `.kicad_sch`, or the legacy `circuit.tsx`)" to "hand out Gerbers you can send to a board house, plus a BOM": parts and footprints come from the KiCad official libraries (falling back to the LCSC product page), the plugin writes the schematic itself (no tscircuit dependency), the PCB is built in KiCad from the schematic netlist, placement and routing use KiCad ecosystem tooling, and the checks and cost figures are computed here.
+Scope runs from "write a `source.project.json` (or a hand-drawn `.kicad_sch`)" to "hand out Gerbers you can send to a board house, plus a BOM": parts and footprints come from the KiCad official libraries (falling back to the LCSC product page), the plugin writes the schematic itself (no tscircuit dependency), the PCB is built in KiCad from the schematic netlist, placement and routing use KiCad ecosystem tooling, and the checks and cost figures are computed here.
 
 ## Split with dsh-stm32
 
@@ -15,7 +15,7 @@ Scope runs from "write a `source.project.json` (or a hand-drawn `.kicad_sch`, or
 | Schematic | read-only: parse, pin table, rule check, review, `.ioc` draft | read-write: generate, hand-drawn layer, absorb edits back into the source |
 | Fact file | writes `dsh/mcu.json` (`dsh-mcu/1`) | reads `mcu.json`; `board.json` is the planned reverse channel |
 
-The settings page has a read-only **Circuit design toolchain** section: KiCad (`kicad-cli`/`bun`/`python`), the shared tscircuit runtime (legacy route only), KiCadRoutingTools, poppler and KiCad IPC (`kipy`) readiness, each with the fix for whatever is missing. It never installs anything or edits projects.
+The settings page has a read-only **Circuit design toolchain** section: KiCad (`kicad-cli`/`bun`/`python`), KiCadRoutingTools, poppler and KiCad IPC (`kipy`) readiness, each with the fix for whatever is missing. It never installs anything or edits projects.
 
 Both plugins vendor the shared core (KiCad parsing, project layout, toolchain discovery, atomic writes) instead of depending on a common package.
 
@@ -44,45 +44,35 @@ External dependencies (each tool states what is missing):
 | Dependency | Used for | Without it |
 | --- | --- | --- |
 | KiCad 10 (`kicad-cli`, `pcbnew`, official libraries) | project generation, ERC/DRC, Gerber, 3D, footprint and symbol libraries | build and checks unavailable |
-| Node.js + shared runtime (tscircuit) | legacy route only: compiles `circuit.tsx` into a KiCad project; the source route does not need it | on the legacy route the first build says how to install; lives in `~/.dsh-ecad/ecad-runtime`, one copy per machine (the plugin no longer installs it from P4 on) |
 | KiCadRoutingTools | autorouting | routing step is recorded as skipped, not failed |
 | poppler (`pdftotext`) | datasheet text and tables | PDF tools report where to get it |
 
 ## Quick start
 
-Route A (recommended, no tscircuit):
+Route (schematic → netlist):
 
 ```
-1. ecad_init        create hardware/{circuit,kicad,libs,out}; with a hand-written model, no circuit/package.json is written
+1. ecad_init        create the four dirs hardware/{schematic,kicad,libs,out}; no package.json is written
 2. write hardware/schematic/source.project.json (parts + nets + functional blocks, format in docs/source-project.md)
 3. ecad_sch_emit    emit the .kicad_sch directly (internally: model -> emitter -> 8 criteria -> kicad-cli netlist endpoint reconciliation)
 4. ecad_design      one shot: build (emits the schematic first when a source exists) -> merge pads -> export libs -> ERC -> DRC -> DFM -> STEP -> Gerber
 ```
 
-Route B (the old tscircuit route, still kept):
-
-```
-1. ecad_init        create the hardware/circuit workspace in the project
-2. write hardware/circuit/index.circuit.tsx (tscircuit source)
-3. ecad_build      produce hardware/circuit/dist/<name>/kicad/*.kicad_pcb + .kicad_sch
-4. ecad_design     as step 4 of route A (builds the legacy way when no source exists)
-```
 
 Schematic emission also works from the command line: `node scripts/emit-from-source.mjs --project <project> --out <dir> [--force] [--json]` (exit codes 0/1/2, CI friendly).
 
-Nothing is guessed: a `jlcpcb:C<code>` in `index.circuit.tsx` decides the BOM part, and the footprint name decides the PCB footprint. When a footprint is missing, `ecad_part_import` copies it from the KiCad library and only falls back to converting the LCSC page; if both fail the error carries both reasons.
+Nothing is guessed: a `jlcpcb:C<code>` in `source.project.json` decides the BOM part, and the footprint name decides the PCB footprint. When a footprint is missing, `ecad_part_import` copies it from the KiCad library and only falls back to converting the LCSC page; if both fail the error carries both reasons.
 
-## Tools (56)
+## Tools (54)
 
 ### Project and build
 
 | Tool | Purpose |
 | --- | --- |
-| `ecad_init` | create `circuit/`, `kicad/`, `libs/`, `out/` under `hardware/`; with a hand-written model it only creates the directories, otherwise it writes the tscircuit `package.json`; installs no dependencies |
-| `ecad_build` | build the tscircuit source only: run `tsci build --kicad-project --svgs` with KiCad's bun, producing `circuit.json`, SVGs and the KiCad project; hand-written-model projects go through `ecad_sch_emit` / `ecad_design` |
+| `ecad_init` | create only the four dirs `schematic/`, `kicad/`, `libs/`, `out/` under `hardware/`; no `package.json`, no `circuit/`, no dependencies |
 | `ecad_check` | ERC and DRC over the generated project, condensed with notes and DFM |
 | `ecad_libs` | extract embedded footprints/symbols into `hardware/libs` and register the tables |
-| `ecad_design` | nine-step pipeline: precheck → build → merge pads → export libs → ERC → DRC → DFM → STEP → fabrication files (optional routing) |
+| `ecad_design` | nine-step pipeline: schematic (hand-written model or hand-drawn .kicad_sch) → merge pads → export libs → ERC → DRC → DFM → STEP → fabrication files (optional routing) |
 | `ecad_step`, `ecad_export`, `ecad_package` | STEP; Gerber/drill/pos (pours are really re-filled through pcbnew before export, CPL shifted to the board origin, Y up), plus a bundle zip with `bundle: true` (Gerber + drill + CPL + BOM + manifest); delivery zip with self-check |
 | `ecad_layout_fix` | put workspace and project config files back where they belong |
 
@@ -93,13 +83,12 @@ Nothing is guessed: a `jlcpcb:C<code>` in `index.circuit.tsx` decides the BOM pa
 | `ecad_sch_read` | sheets, symbols, pin nets, netlist, module blocks |
 | `ecad_sch_pins` | per-pin nets plus CubeMX alternate-function candidates |
 | `ecad_sch_check` | rule check (plus the 8 text criteria of the acceptance script), optionally against the PCB and `.ioc` |
-| `ecad_sch_emit` | emit a schematic straight from the hand-written model (`source.project.json`): model → emitter → 8 criteria → endpoint reconciliation; no tscircuit dependency (writes files) |
+| `ecad_sch_emit` | emit a schematic straight from the hand-written model (`source.project.json`): model → emitter → 8 criteria → endpoint reconciliation (writes files) |
 | `ecad_sch_redraw` | re-draw: read → netlist → vendored builder writes a new schematic, with the 8 criteria and a pin-partition check (writes files; refuses to overwrite) |
 | `ecad_sch_review` | read, check, reconcile with `.ioc`, draft the configuration |
 | `ecad_sch_to_ioc` | convert connections into an `.ioc` draft with confidence |
 | `ecad_sch_draw` | hand-drawn layer: seed, wire, label, clone, move, remove, place |
 | `ecad_sch_edit` | instruction-based edits replayed after every build |
-| `ecad_sch_import` | absorb KiCad edits back into the legacy `index.circuit.tsx` source by netlist diff (coordinates are not kept) |
 | `ecad_sch_sync` | add hand-placed parts to the board, footprints from libraries |
 
 ### PCB and fabrication
@@ -139,7 +128,6 @@ The `conversation.view` tab "硬件台" (Hardware console) sits next to the firm
   dsh-stm32.conf            project description (name / mcu / ioc / build / firmware), shared with the firmware plugin
   dsh/mcu.json              MCU facts written by the firmware plugin (dsh-mcu/1)
   hardware/
-    circuit/                legacy tscircuit source and output (index.circuit.tsx, dist/)
     kicad/                  generated KiCad project (rewritten by every build, read-only)
     schematic/              source and hand-drawn layer: source.project.json (hand-written model) / schematic.kicad_sch (hand-drawn, never overwritten by builds)
     libs/                   imported footprints, symbols, 3D models
@@ -152,8 +140,7 @@ The `conversation.view` tab "硬件台" (Hardware console) sits next to the firm
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `DSH_ECAD_HOME` | `~/.dsh-ecad` | user-level dir: runtime, datasheet and price caches, footprint cache, evidence |
-| `DSH_ECAD_PCB_SOURCE` | `auto` | board source: `auto` takes the netlist when a `.kicad_sch` or a hand-written model exists (falling back to tscircuit only when it does not); `netlist` forces the netlist; `tscircuit` rolls back to the legacy route |
-| `DSH_ECAD_ECAD_RUNTIME` | `<DSH_ECAD_HOME>/ecad-runtime` | legacy tscircuit shared runtime, one copy per machine; the plugin no longer installs it from P4 on |
+| `DSH_ECAD_PCB_SOURCE` | `auto` | board source: the netlist is the only route now; setting `tscircuit` fails with a clear error telling you to drop the variable |
 | `DSH_ECAD_ECAD_AUTO_INSTALL` | `ask` | no longer triggers an install (parsed for compatibility) |
 | `DSH_ECAD_OFFLINE` | — | `1` disables network access (search, prices, datasheets, LCSC footprints) |
 | `DSH_ECAD_FOOTPRINTS` | — | override the footprint cache directory |
@@ -167,8 +154,8 @@ The legacy `DSH_STM32_*` names are still read (the new name wins), and `~/.dsh-s
 - The router follows the JLC process floor (0.127 mm for 1-2 layers, 0.10 mm for 4+ layers, minus a 0.003 mm quantization margin); a uniform 0.2 mm class needs manual widening. Requested and measured values are both reported (`clearance.minUsedMm`); `strictSizes: true` makes it fail instead of shipping a downgrade.
 - Multi-layer is only verified down to "planes + outer-layer signals": 4/6 layers get ground and power planes first, then signals on the outer and spare inner layers; whether every inner layer is used still depends on the router.
 - KiCad 10's IPC can write schematic items but cannot read them, so reading uses this plugin's own parser; "Update PCB from Schematic" still requires KiCad opened through the project manager.
-- 3D coverage depends on the models the footprints reference (the legacy tscircuit output does not guarantee one per footprint); missing models are named instead of faked.
-- `hardware/schematic/` is the human drawing: builds never overwrite it, and it does not flow back into the legacy `circuit.tsx` unless `ecad_sch_import` is run.
+- 3D coverage depends on the models the footprints reference; missing models are named instead of faked.
+- `hardware/schematic/` is the human drawing: builds never overwrite it, and builds never modify it.
 - One active project per panel session.
 - Most thoroughly verified on Windows; toolchain discovery for Linux/macOS is path-separated but not tested to the same extent.
 
@@ -186,15 +173,14 @@ npm run test:size           # needs export npm_config_cache=/tmp/npmcache
 
 - [KiCad](https://www.kicad.org/): project format, `kicad-cli`, `pcbnew`, IPC.
 - [KiCadRoutingTools](https://github.com/alphapixels/KiCadRoutingTools) (MIT): grid router.
-- [tscircuit](https://github.com/tscircuit/tscircuit) (MIT): the legacy/optional route from `circuit.tsx` to a KiCad project; the default source route does not use it.
 - [uPesy/easyeda2kicad.py](https://github.com/uPesy/easyeda2kicad.py) `CMD_FOOTPRINT.md`: the factual reference for LCSC footprint fields and layer numbers (documentation reference, no code copied).
 
 ## License
 
 Apache License 2.0, see [LICENSE](LICENSE). The package bundles three.js (MIT); its copyright and
 license notice is retained in [NOTICE](NOTICE) and in the banner of `lib/viewer.bundle.js`. External
-programs that the plugin drives but does not distribute (KiCad, KiCadRoutingTools, tscircuit — the
-legacy route, poppler) keep their own licenses.
+programs that the plugin drives but does not distribute (KiCad, KiCadRoutingTools, poppler) keep their own
+licenses.
 
 ## Docs
 
@@ -202,7 +188,6 @@ legacy route, poppler) keep their own licenses.
 - [Development notes](docs/development-notes.md) (hardware entries from S90; S1–S89 belong to the pre-split firmware side)
 - [Schematic pipeline](docs/schematic-pipeline.md) (read → netlist → re-draw → gate)
 - [Hand-written model format](docs/source-project.md) (`source.project.json`: parts, nets, functional blocks, self-checks and the three traps)
-- [tscircuit dependency audit](docs/tscircuit-audit.md) (where the legacy route still leans on it and how it gets removed by stage)
 - [PCB from netlist](docs/pcb-from-netlist.md) (T7 P2 experiment: kicad-cli netlist → pcbnew footprints/nets/outline)
 - [D_NFC footprint coverage](docs/pcb-footprint-coverage.md) (12/15 in official libs; the rest reused from the old board's embedded footprints)
 - [Improvement status](docs/improvement-status.md) (what T1–T7 delivered, with evidence; why P3/P4 are not enabled)

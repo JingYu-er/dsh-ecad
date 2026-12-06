@@ -12,7 +12,13 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { emitSchematic } from "../lib/engine/schematic/emit.js";
+import { NOTE_FRAME_ROOM, NOTE_LINE_HEIGHT, NOTE_TITLE_OFFSET } from "../lib/engine/schematic/frame-metrics.js";
 import { readSourceProject, sourceToEmitModel } from "../lib/engine/schematic/source.js";
+
+/** vendor 的排版尺度是唯一出处：下面的期望值从它读，不在测试里再抄一份数字。 */
+const FRAME_STYLE = JSON.parse(
+  readFileSync(new URL("../vendor/huaqiu-schematic-builder/frame-style.json", import.meta.url), "utf8"),
+);
 
 const SYMBOL_DIR = fileURLToPath(new URL("./fixtures/symbols", import.meta.url));
 process.env.KICAD_SYMBOL_DIR = SYMBOL_DIR;
@@ -137,4 +143,10 @@ test("说明末行不越出框底，且不再出现旧框底公式的坐标", as
   const oldFirstY = frame.frame.y2 - 3.81 - (lines.length - 1) * LINE_HEIGHT;
   assert.ok(Math.abs(frame.note.y - oldFirstY) > 0.01, "说明仍在用旧框底公式：" + String(frame.note.y));
   assert.ok(Math.abs(lastY - (frame.frame.y2 - 3.81)) > 0.01, "说明末行仍贴框底 3.81");
+});
+
+test("排版常量取自 vendor frame-style.json，而不是代码里另写一份", () => {
+  assert.equal(NOTE_TITLE_OFFSET, FRAME_STYLE.titleOffset, "标题偏移应等于 vendor 的 titleOffset");
+  assert.equal(NOTE_LINE_HEIGHT, FRAME_STYLE.lineHeight, "行高应等于 vendor 的 lineHeight");
+  assert.equal(NOTE_FRAME_ROOM, FRAME_STYLE.titleOffset * 2, "说明区留白应等于两倍标题偏移（7.62）");
 });

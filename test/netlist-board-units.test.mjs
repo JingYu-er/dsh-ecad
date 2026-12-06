@@ -11,9 +11,11 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { choosePcbSource, designRequiresRuntime, netlistAcceptance } from "../lib/engine/ecad/design.js";
-import { buildBoardFromSchematic, exportSchematicNetlist, fillZones } from "../lib/engine/ecad/pcb/netlist-board.js";
-import { planEcadWorkspace } from "../lib/engine/ecad/tsci.js";
+import { choosePcbSource, netlistAcceptance } from "../lib/engine/ecad/design.js";
+import { buildBoardFromSchematic, exportSchematicNetlist } from "../lib/engine/ecad/pcb/netlist-board.js";
+import { fillZones } from "../lib/engine/ecad/pcb/zone-fill.js";
+import { findSourceFile } from "../lib/engine/schematic/source.js";
+import { ECAD_DIRS, planEcadWorkspace } from "../lib/engine/ecad/workspace.js";
 
 const FIXTURE = new URL("./fixtures/kicad-10-d-nfc/pcb-netlist.net", import.meta.url);
 
@@ -54,64 +56,66 @@ function scratch() {
 }
 
 
-test("来源选择：有原理图默认网表，没有回退 tscircuit，netlist 强制", () => {
+test("来源判定：只剩网表，配置成 tscircuit 明确报错（S290）", () => {
   const dir = scratch();
   try {
     // 用生产的规划函数造 workspace：root 就是 hardware/。手拼 workspace 会掩盖「root 再拼一层 hardware」
     // 这类错位——S268 就是这么发现 auto 在真实布局里永远找不到图、悄悄走旧路的。
-    const workspace = planEcadWorkspace(dir, "");
-    assert.equal(workspace.root, join(dir, "hardware"));
-    assert.equal(choosePcbSource(workspace, undefined), "tscircuit");
-    assert.equal(choosePcbSource(workspace, ""), "tscircuit");
-    assert.equal(choosePcbSource(workspace, "auto"), "tscircuit");
-    assert.equal(choosePcbSource(workspace, "netlist"), "netlist");
-    assert.equal(choosePcbSource(workspace, "TSCIRCUIT"), "tscircuit");
-    // 标准布局：图直接放在 hardware/ 根，hardware/kicad 还不存在（首次设计就是这样）。
-    mkdirSync(workspace.root, { recursive: true });
-    writeFileSync(join(workspace.root, "D_NFC.kicad_sch"), "(kicad_sch)\n");
-    assert.equal(choosePcbSource(workspace, "auto"), "netlist");
-    assert.equal(choosePcbSource(workspace, "tscircuit"), "tscircuit");
-    // 未设置按 auto：有原理图就该走网表，不再是「默认 tscircuit」（S261）。
-    assert.equal(choosePcbSource(workspace, undefined), "netlist");
-    assert.equal(choosePcbSource(workspace, "unknown-value"), "netlist");
-    // hardware/schematic 是画出来的手绘层，优先级高于 hardware 根（findSourceSchematic 的第一站）。
-    mkdirSync(join(workspace.root, "schematic"), { recursive: true });
-    writeFileSync(join(workspace.root, "schematic", "root.kicad_sch"), "(kicad_sch)\n");
-    assert.equal(choosePcbSource(workspace, "auto"), "netlist");
+    // 来源判定只剩「放行 / 拒绝旧配置」：建板唯一的路是原理图导网表（S290）。
+    assert.deepEqual(choosePcbSource(undefined), { ok: true });
+    assert.deepEqual(choosePcbSource(""), { ok: true });
+    assert.deepEqual(choosePcbSource("auto"), { ok: true });
+    assert.deepEqual(choosePcbSource("netlist"), { ok: true });
+    assert.deepEqual(choosePcbSource("unknown-value"), { ok: true });
+    // 旧配置写 tscircuit 时明确报错，不静默换到一条已经不存在的基础设施。
+    for (const value of ["tscircuit", "TSCIRCUIT", " tscircuit "]) {
+      const rejected = choosePcbSource(value);
+      assert.equal(rejected.ok, false);
+      assert.match(rejected.error, /已移除/u);
+      assert.match(rejected.error, /原理图/u);
+    }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 
-test("来源选择：只有手写模型也算有图，auto 不走旧路（S280）", () => {
+test("工作区规划：目录只剩四个，手写模型仍是有效来源（S280 / S290）", () => {
   const dir = scratch();
   try {
     const workspace = planEcadWorkspace(dir, "");
-    mkdirSync(join(workspace.root, "schematic"), { recursive: true });
-    writeFileSync(join(workspace.root, "schematic", "source.project.json"), '{ "projectName": "x", "parts": [], "nets": [] }\n');
-    // 还没有 .kicad_sch：设计时由 source 流水线先出图再走同一条网表路，所以这里必须判成 netlist。
-    assert.equal(choosePcbSource(workspace, undefined), "netlist");
-    assert.equal(choosePcbSource(workspace, "auto"), "netlist");
-    // 显式 tscircuit 仍然优先：有人要旧路就给他旧路。
-    assert.equal(choosePcbSource(workspace, "tscircuit"), "tscircuit");
-    // 建板前不再要求 tscircuit 运行时：否则 ecad_design 会在这一步早退（S280）。
-    assert.equal(designRequiresRuntime(workspace), false);
+    assert.equal(workspace.root, join(dir, "hardware"));
+    assert.deepEqual(ECAD_DIRS, ["schematic", "kicad", "libs", "out"]);
+    assert.equal(ECAD_DIRS.includes("circuit"), false, "tscircuit 的 circuit/ 不再创建（S290）");
+    assert.equal(workspace.schematicDir, join(workspace.root, "schematic"));
+    assert.equal(workspace.kicadDir, join(workspace.root, "kicad"));
+    // 只有手写模型（还没有 .kicad_sch）也算有源：设计时先出图，再走同一条网表建板路。
+    mkdirSync(workspace.schematicDir, { recursive: true });
+    writeFileSync(join(workspace.schematicDir, "source.project.json"), '{ "projectName": "x", "parts": [], "nets": [] }\n');
+    assert.equal(findSourceFile(workspace.projectDir), join(workspace.schematicDir, "source.project.json"));
+    // 手写模型工程也只有网表一条建板路。
+    assert.deepEqual(choosePcbSource("auto"), { ok: true });
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 
-test("回退策略：显式 netlist 的失败要报错，auto 宁可回退也不交付缺件板", () => {
+test("验收策略：失败或缺件一律拒绝，只有干净结果才采用（S290）", () => {
   assert.equal(netlistAcceptance({ explicit: true, ok: false, skipped: 0 }), "reject");
-  assert.equal(netlistAcceptance({ explicit: false, ok: false, skipped: 0 }), "fallback");
-  assert.equal(netlistAcceptance({ explicit: false, ok: true, skipped: 2 }), "fallback");
-  assert.equal(netlistAcceptance({ explicit: true, ok: true, skipped: 2 }), "accept");
+  assert.equal(netlistAcceptance({ explicit: false, ok: false, skipped: 0 }), "reject");
+  assert.equal(netlistAcceptance({ explicit: false, ok: true, skipped: 2 }), "reject");
+  assert.equal(netlistAcceptance({ explicit: true, ok: true, skipped: 2 }), "reject");
+  // 手写模型也没有第二条路可退：缺件就拒绝，补封装后重跑。
+  assert.equal(netlistAcceptance({ ok: true, skipped: 3, handwritten: true }), "reject");
+  assert.equal(netlistAcceptance({ ok: true, skipped: 0, handwritten: true }), "accept");
   assert.equal(netlistAcceptance({ explicit: false, ok: true, skipped: 0 }), "accept");
+  assert.equal(netlistAcceptance({ explicit: true, ok: true, skipped: 0 }), "accept");
 });
 
 
-test("P4 前置：tscircuit 只在旧路动态加载，网表路不引入", () => {
+test("P4 前置：design.js 不再引用 tscircuit，建板只走网表（S290）", () => {
   const text = readFileSync(new URL("../lib/engine/ecad/design.js", import.meta.url), "utf8");
-  assert.equal(/from "\.\/tsci\.js"/u.test(text), false, "design.js 不应静态 import tsci.js");
-  assert.match(text, /await import\("\.\/tsci\.js"\)/u);
+  assert.equal(/tsci\.js/u.test(text), false, "tscircuit 已整条移除：design.js 不应再引用 tsci.js");
+  assert.equal(/ensureEcadRuntime|ecadRuntimeDir/u.test(text), false, "建板不再有运行时前置");
+  assert.match(text, /buildBoardFromSchematic\(/u, "建板必须走原理图网表");
+  assert.match(text, /tscircuit/iu, "旧配置仍需被识别并报错");
 });
 
 test("导网表：按 kicad-cli 的参数顺序，输出缺失时报错", async () => {
@@ -240,19 +244,36 @@ test("建板：pcbnew 起不来时给出原因，不返回半成品", async () =
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("填铜：只传板文件，失败时把 stderr 末行带出来", async () => {
+test("填铜：走 pcbnew 脚本并读回结果文件，失败时把 stderr 末行带出来", async () => {
   const dir = scratch();
   try {
     const pcbFile = join(dir, "board.kicad_pcb");
     writeFileSync(pcbFile, "(kicad_pcb)\n");
-    const ok = fakeSubprocess(() => ({ stdout: "FILLED\n" }));
-    assert.deepEqual(await fillZones({ subprocess: ok, python: "C:/KiCad/bin/python.exe", pcbFile }), { ok: true, error: "" });
-    assert.equal(ok.calls[0].argv[1].endsWith("pcbnew-fill.py"), true);
-    assert.deepEqual(ok.calls[0].argv.slice(2), [pcbFile]);
+    const ok = fakeSubprocess((spec) => {
+      writeFileSync(spec.argv[3], JSON.stringify({ zones: 2, filled: true, error: "" }), "utf8");
+      return {};
+    });
+    const filled = await fillZones(ok, toolchain(), pcbFile);
+    assert.deepEqual(filled, {
+      ok: true, error: "", zones: 2, filled: true, notes: ["已重铺 2 个铺铜区并写回板子"],
+    });
+    const call = ok.calls[0];
+    assert.equal(call.argv[0], "C:/KiCad/bin/python.exe");
+    assert.equal(call.argv[1].endsWith("zone_fill.py"), true);
+    assert.equal(call.argv[3].endsWith("zone_fill.result.json"), true);
+    assert.deepEqual(JSON.parse(readFileSync(call.argv[2], "utf8")), { boardFile: pcbFile });
+    assert.equal(call.cwd, dir);
 
     const bad = fakeSubprocess(() => ({ exitCode: 1, stderr: "line one\nzone fill failed" }));
-    const failed = await fillZones({ subprocess: bad, python: "C:/KiCad/bin/python.exe", pcbFile });
+    const failed = await fillZones(bad, toolchain(), pcbFile);
     assert.equal(failed.ok, false);
+    assert.match(failed.error, /铺铜填充失败/u);
     assert.match(failed.error, /zone fill failed/);
+
+    // 没有 KiCad 自带 python 时不硬跑，直接说明覆铜可能是空心的。
+    const noPython = await fillZones(fakeSubprocess(() => ({})), { ...toolchain(), python: "" }, pcbFile);
+    assert.equal(noPython.ok, false);
+    assert.match(noPython.error, /没有 KiCad 自带的 python/u);
+    assert.equal(noPython.notes.length, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

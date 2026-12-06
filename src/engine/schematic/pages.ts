@@ -9,6 +9,8 @@
  * 在 KiCad 里补画的导线也会对不上端口。
  */
 
+import { NOTE_TITLE_OFFSET } from "./frame-metrics.js";
+
 /** 端口方向；与 KiCad 的 sheet pin 方向同名。 */
 export type PortDirection = "input" | "output" | "bidirectional";
 
@@ -177,7 +179,7 @@ export function buildRootSheet(input: RootSheetInput): string {
         " (exclude_from_sim no) (at " +
         mm(x) +
         " " +
-        mm(snap(y - 3.81)) +
+        mm(snap(y - NOTE_TITLE_OFFSET)) +
         " 0)" +
         " (effects (font (size 2 2)) (justify left bottom))" +
         " (uuid " +

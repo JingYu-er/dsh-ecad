@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { registerWebRoutes } from "../lib/engine/web-routes.js";
 import { configSnapshot, handleWebApi, saveConfig, WEB_API_PATHS, WEB_API_PREFIX, setSessionWorkspaceResolver } from "../lib/engine/web-api.js";
 import { resetToolchainConfigCache } from "../lib/data/toolchain-config.js";
+import { ECAD_RUNTIME_RETIRED } from "../lib/engine/ecad/runtime.js";
 import { emitEvent, eventSnapshot, resetEventBus, setEventSessionKey } from "../lib/engine/event-bus.js";
 import { beginToolCall, resetRunning } from "../lib/engine/progress.js";
 
@@ -480,10 +481,10 @@ test("POST /ecad/action：datasheets 在没有器件时也认这个动作（S120
 
 test("GET /ecad/emc：深度体检三项跟着回包一起给，数不出来就说数不出来（S167）", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "s167-emc-"));
-  const dist = path.join(root, "hardware", "circuit", "dist", "board");
-  fs.mkdirSync(path.join(dist, "kicad"), { recursive: true });
+  const kicad = path.join(root, "hardware", "kicad");
+  fs.mkdirSync(kicad, { recursive: true });
   fs.writeFileSync(
-    path.join(dist, "kicad", "board.kicad_pcb"),
+    path.join(kicad, "board.kicad_pcb"),
     [
       "(kicad_pcb (version 20241229)",
       '  (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" signal) (31 "B.Cu" signal))',
@@ -518,10 +519,10 @@ test("GET /ecad/emc：深度体检三项跟着回包一起给，数不出来就�
 test("GET /ecad/emc：电源线偏窄与铺铜都在报告里，缺工程时 400（S158）", async () => {
   assert.ok(WEB_API_PATHS.includes(WEB_API_PREFIX + "/ecad/emc"));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "s158-emc-"));
-  const dist = path.join(root, "hardware", "circuit", "dist", "board");
-  fs.mkdirSync(path.join(dist, "kicad"), { recursive: true });
+  const kicad = path.join(root, "hardware", "kicad");
+  fs.mkdirSync(kicad, { recursive: true });
   fs.writeFileSync(
-    path.join(dist, "kicad", "board.kicad_pcb"),
+    path.join(kicad, "board.kicad_pcb"),
     [
       "(kicad_pcb (version 20241229)",
       '  (layers "F.Cu" "In1.Cu" "In2.Cu" "B.Cu")',
@@ -553,10 +554,10 @@ test("GET /ecad/emc：电源线偏窄与铺铜都在报告里，缺工程时 400
 test("GET /ecad/stackup：按层数取叠层，没有板子时给人话（S157）", async () => {
   assert.ok(WEB_API_PATHS.includes(WEB_API_PREFIX + "/ecad/stackup"));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "s157-stackup-"));
-  const dist = path.join(root, "hardware", "circuit", "dist", "board");
-  fs.mkdirSync(path.join(dist, "kicad"), { recursive: true });
+  const kicad = path.join(root, "hardware", "kicad");
+  fs.mkdirSync(kicad, { recursive: true });
   fs.writeFileSync(
-    path.join(dist, "kicad", "board.kicad_pcb"),
+    path.join(kicad, "board.kicad_pcb"),
     ['(kicad_pcb (version 20241229)', '  (layers "F.Cu" "F.Mask"', '    "In1.Cu" "B.Cu")', '  (segment (start 0 0) (end 1 0) (width 0.25) (layer F.Cu) (net 1))', ")"].join("\n"),
     "utf8",
   );
@@ -570,7 +571,7 @@ test("GET /ecad/stackup：按层数取叠层，没有板子时给人话（S157�
   const fifty = stackup.suggestions.find((item) => item.kind === "microstrip" && item.targetOhm === 50);
   assert.ok(fifty !== undefined && fifty.widthMm > 0);
   // 没有板子：回空报告与可读提示，不是 500。
-  fs.rmSync(path.join(dist, "kicad", "board.kicad_pcb"), { force: true });
+  fs.rmSync(path.join(kicad, "board.kicad_pcb"), { force: true });
   const empty = await handleWebApi({ method: "GET", path: WEB_API_PREFIX + "/ecad/stackup", query: { projectDir: root }, deps });
   assert.equal(empty.status, 200);
   assert.equal(empty.body.stackup.ok, false);
@@ -584,10 +585,10 @@ test("GET /ecad/stackup：按层数取叠层，没有板子时给人话（S157�
 test("GET /ecad/bom：读 circuit.json 分组，没价也照样出行（S156）", async () => {
   assert.ok(WEB_API_PATHS.includes(WEB_API_PREFIX + "/ecad/bom"));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "s156-bom-"));
-  const dist = path.join(root, "hardware", "circuit", "dist", "board");
-  fs.mkdirSync(path.join(dist, "kicad"), { recursive: true });
+  const hardware = path.join(root, "hardware");
+  fs.mkdirSync(path.join(hardware, "kicad"), { recursive: true });
   fs.writeFileSync(
-    path.join(dist, "circuit.json"),
+    path.join(hardware, "circuit.json"),
     JSON.stringify([
       { type: "source_component", source_component_id: "s1", name: "R1", ftype: "simple_resistor", display_resistance: "1k", supplier_part_numbers: { jlcpcb: ["C1", "C9"] } },
       { type: "source_component", source_component_id: "s2", name: "R2", ftype: "simple_resistor", display_resistance: "1k", supplier_part_numbers: { jlcpcb: ["C1"] } },
@@ -597,7 +598,7 @@ test("GET /ecad/bom：读 circuit.json 分组，没价也照样出行（S156）"
     ]),
     "utf8",
   );
-  fs.writeFileSync(path.join(dist, "kicad", "board.kicad_pcb"), "(kicad_pcb (version 20241229) (layers (0 \"F.Cu\" signal)))", "utf8");
+  fs.writeFileSync(path.join(hardware, "kicad", "board.kicad_pcb"), "(kicad_pcb (version 20241229) (layers (0 \"F.Cu\" signal)))", "utf8");
   const deps = { subprocess: fakeSubprocess, env: {} };
   const got = await handleWebApi({ method: "GET", path: WEB_API_PREFIX + "/ecad/bom", query: { projectDir: root }, deps });
   assert.equal(got.status, 200);
@@ -889,16 +890,34 @@ test("GET /ecad：共享运行时与工程挂载分开报（S152）", async () =
   fs.mkdirSync(project, { recursive: true });
   const home = path.join(root, "home");
   const env = { ...process.env, DSH_ECAD_HOME: home };
-  const first = await handleWebApi({ method: "GET", path: WEB_API_PREFIX + "/ecad", query: { projectDir: project }, deps: { subprocess: null, env } });
-  assert.equal(first.body.ecad.runtime.ready, false, "运行时目录不存在时不能报就绪");
+  const deps = { subprocess: null, env };
+  const first = await handleWebApi({ method: "GET", path: WEB_API_PREFIX + "/ecad", query: { projectDir: project }, deps });
+  // S290 起运行时整条移除：机器上有没有那套 tscircuit 都一样，只能报「已移除」。
+  assert.equal(first.body.ecad.runtime.ready, false, "运行时已移除，不能报就绪");
   assert.equal(first.body.ecad.runtime.bytes, 0);
+  assert.equal(first.body.ecad.runtime.note, ECAD_RUNTIME_RETIRED, "note 要照抄 retirement 文案");
+  assert.match(first.body.ecad.runtime.note, /已移除/u);
+  // 工程挂载单独报：hardware/kicad 在不在，与运行时无关。
+  assert.equal(first.body.ecad.initialized, false, "还没建 kicad/ 就是未挂载");
+  assert.deepEqual(first.body.ecad.entries, [], "工程清单已随运行时一起移除，恒空");
   assert.equal(first.body.ecad.installed, false);
+  assert.equal(first.body.ecad.workspace.kicadDir, path.join(project, "hardware", "kicad"));
+  // 把旧运行时目录摆回去也不再就绪：退休的是运行时本身，不是它的安装状态。
   const cli = path.join(home, "ecad-runtime", "node_modules", "tscircuit", "cli.mjs");
   fs.mkdirSync(path.dirname(cli), { recursive: true });
   fs.writeFileSync(cli, "// cli\n", "utf8");
-  const second = await handleWebApi({ method: "GET", path: WEB_API_PREFIX + "/ecad", query: { projectDir: project }, deps: { subprocess: null, env } });
-  assert.equal(second.body.ecad.runtime.ready, true, "共享运行时存在即就绪，与工程是否挂载无关");
+  const second = await handleWebApi({ method: "GET", path: WEB_API_PREFIX + "/ecad", query: { projectDir: project }, deps });
+  assert.equal(second.body.ecad.runtime.ready, false, "运行时目录存在也不代表可用");
+  assert.equal(second.body.ecad.runtime.note, ECAD_RUNTIME_RETIRED);
   assert.equal(second.body.ecad.runtime.linked, false, "工程没挂载要如实报 false");
+  assert.equal(second.body.ecad.initialized, false);
+  // 建了 kicad/ 才算挂载：initialized 跟着变，entries 仍然恒空。
+  fs.mkdirSync(path.join(project, "hardware", "kicad"), { recursive: true });
+  const third = await handleWebApi({ method: "GET", path: WEB_API_PREFIX + "/ecad", query: { projectDir: project }, deps });
+  assert.equal(third.body.ecad.initialized, true, "kicad/ 存在即已挂载");
+  assert.deepEqual(third.body.ecad.entries, []);
+  assert.equal(third.body.ecad.runtime.ready, false);
+  fs.rmSync(root, { recursive: true, force: true });
 });
 
 test("GET /ecad/ipc：连不上 KiCad 时给人话，不抛（S153）", async () => {
@@ -997,7 +1016,7 @@ test("GET /ecad/links：差分对、平面层与去耦距离都在报告里，�
   assert.ok(WEB_API_PATHS.includes(WEB_API_PREFIX + "/ecad/links"));
   assert.ok(WEB_API_PATHS.includes(WEB_API_PREFIX + "/ecad/layout-check"));
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-links-"));
-  const kicad = path.join(root, "hardware", "circuit", "dist", "board", "kicad");
+  const kicad = path.join(root, "hardware", "kicad");
   fs.mkdirSync(kicad, { recursive: true });
   fs.writeFileSync(path.join(kicad, "board.kicad_pcb"), [
     "(kicad_pcb (version 20241229)",
@@ -1035,7 +1054,7 @@ test("GET /ecad/links：差分对、平面层与去耦距离都在报告里，�
 test("GET /ecad/layout-check：去耦离电源脚远、晶振离主控远都要点名，缺 projectDir 时 400（S203）", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-layout-"));
   try {
-    const kicad = path.join(root, "hardware", "circuit", "dist", "board", "kicad");
+    const kicad = path.join(root, "hardware", "kicad");
     fs.mkdirSync(kicad, { recursive: true });
     const pads = [];
     for (let index = 1; index <= 8; index += 1) {

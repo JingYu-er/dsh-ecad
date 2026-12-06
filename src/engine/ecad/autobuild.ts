@@ -12,10 +12,10 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { dirname, join } from "node:path";
 
 import type { SubprocessService } from "../../types.js";
-import { choosePcbSource, runEcadDesign, type DesignResult } from "./design.js";
+import { runEcadDesign, type DesignResult } from "./design.js";
 import type { EcadToolchain } from "./toolchain.js";
-import { runtimeReady } from "./runtime.js";
-import type { EcadWorkspace } from "./tsci.js";
+
+import type { EcadWorkspace } from "./workspace.js";
 
 /** 两次自动构建之间的最小间隔：防止连续小改动把机器拖满。 */
 export const AUTO_BUILD_MIN_INTERVAL_MS = 60_000;
@@ -96,7 +96,7 @@ function newestMtime(path: string, accept: (name: string) => boolean, depth = 0)
 }
 
 const isSourceFile = (name: string): boolean =>
-  name.endsWith(".circuit.tsx") || name.endsWith(".circuit.ts") || name.endsWith(".kicad_mod") || name.endsWith(".kicad_sym")
+  name.endsWith(".kicad_sch") || name.endsWith(".kicad_mod") || name.endsWith(".kicad_sym")
   || name.endsWith("source.project.json") || name.endsWith("schematic.source.json") || name.endsWith("source.json");
 
 const isProductFile = (name: string): boolean => name.endsWith(".kicad_pcb") || name.endsWith(".kicad_sch");
@@ -111,7 +111,7 @@ export interface DirtyReport {
 /** 电路源码是否比产物新。产物缺失也算脏（从没成功构建过）。 */
 export function circuitDirty(workspace: EcadWorkspace): DirtyReport {
   const sourceMtime = Math.max(
-    newestMtime(workspace.circuitDir, isSourceFile),
+    newestMtime(workspace.schematicDir, isSourceFile),
     newestMtime(workspace.libsDir, isSourceFile),
     // 手写模型可能放在工程根、hardware/ 或 hardware/schematic（source.ts 的三个查找位）。
     // 只扫 circuit/ 与 libs/ 会让 source 模式的回合末构建永远判「没有电路源码」（S280）。
@@ -179,7 +179,7 @@ export interface AutoBuildResult {
 /**
  * 跑一次回合末自动构建。
  *
- * 运行时还没装时直接跳过——安装 730 MB 必须由用户点一次确认，不能藏在回合结束里。
+ * S290 起不再有「运行时还没装」这种前置条件：建板只需要 KiCad，缺工具链在上面就返回了。
  */
 export async function runAutoBuild(request: AutoBuildRequest): Promise<AutoBuildResult> {
   const { subprocess, toolchain, workspace } = request;
@@ -188,11 +188,7 @@ export async function runAutoBuild(request: AutoBuildRequest): Promise<AutoBuild
   const state = readAutoState(workspace.projectDir);
   const decision = decideAutoBuild({ dirty, state, now, turn: request.turn, minIntervalMs: request.minIntervalMs });
   if (!decision.go) return { ran: false, reason: decision.reason, ok: false, error: "", durationMs: 0, design: null };
-  // 走网表建板时不需要 tscircuit 运行时：它只属于旧路的依赖（S259）。
-  if (choosePcbSource(workspace, process.env["DSH_ECAD_PCB_SOURCE"]) === "tscircuit"
-    && !existsSync(join(workspace.circuitDir, "node_modules", "tscircuit", "cli.mjs"))) {
-    return { ran: false, reason: "依赖还没装：先在一键设计里确认安装共享运行时", ok: false, error: "", durationMs: 0, design: null };
-  }
+
   const started = Date.now();
   const design = await runEcadDesign({
     subprocess,
@@ -214,9 +210,4 @@ export async function runAutoBuild(request: AutoBuildRequest): Promise<AutoBuild
   return { ran: true, reason: decision.reason, ok: design.ok, error: design.error, durationMs, design };
 }
 
-/** 运行时是否已就绪（面板用一句话说明「依赖装在哪」）。 */
-export function runtimeLinked(circuitDir: string): boolean {
-  return existsSync(join(circuitDir, "node_modules", "tscircuit", "cli.mjs"));
-}
 
-export { runtimeReady };

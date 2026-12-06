@@ -63,7 +63,6 @@ const suites = [
   "web-api-source-units.test.mjs",
   "ipc-script-units.test.mjs",
   "diagram-layout-units.test.mjs",
-  "pcb-source-units.test.mjs",
   "board-plan-units.test.mjs",
   "pcb-place-source-units.test.mjs",
   "deliver-units.test.mjs",
@@ -74,7 +73,6 @@ const suites = [
   "candidates-units.test.mjs",
   "widen-units.test.mjs",
   "ortho-units.test.mjs",
-  "power-units.test.mjs",
   "fab-tier-units.test.mjs",
   "decap-plan-units.test.mjs",
   "decap-place-units.test.mjs",
@@ -84,6 +82,7 @@ const suites = [
   "event-bus-units.test.mjs",
   "fault-hints-units.test.mjs",
   "pcb-units.test.mjs",
+  "pcb-legacy-units.test.mjs",
   "pdf-units.test.mjs",
   "pinout-units.test.mjs",
   "project-conf-units.test.mjs",
@@ -112,6 +111,7 @@ const suites = [
   "session-context-units.test.mjs",
   "web-api-units.test.mjs",
   "pagination-copy-units.test.mjs",
+  "legacy-guard-units.test.mjs",
 ];
 
 /** @returns {{pass: number, fail: number, fmt: string} | null} */

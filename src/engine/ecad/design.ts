@@ -14,19 +14,20 @@ import { exportStep, runDrc, runErc } from "./checks.js";
 import { checkDfm, druRulesForLayers, fabRulesForLayers, writeDru } from "./dfm.js";
 import { exportEmbeddedLibraries } from "./libs.js";
 import { mergeCoincidentPads } from "./padmerge.js";
-import { precheckFootprints } from "./padprecheck.js";
+
 import { assignNetIds, krtRoot, krtStatus, quoteLayerNames, runKrtAutoroute, runKrtConnectedCheck } from "./pcb/krt.js";
 import { readLayout } from "./pcb/layout-check.js";
 import { readRouting } from "./pcb/routing.js";
 import { readReference } from "./pcb/reference.js";
-import { buildBoardFromSchematic, fillZones } from "./pcb/netlist-board.js";
-import { ecadRuntimeDir, runtimeReady } from "./runtime.js";
+import { buildBoardFromSchematic } from "./pcb/netlist-board.js";
+import { fillZones } from "./pcb/zone-fill.js";
+
 import { copySchematicSet, pickRootSchematic } from "./schematic-set.js";
 import { countCopperLayers, druFloorForLayers, ensureDesignRules } from "./pcb/rules.js";
 import { findSourceFile, formatDiagnostics } from "../schematic/source.js";
 import { runSourcePipeline } from "../schematic/source-pipeline.js";
 import type { EcadToolchain } from "./toolchain.js";
-import type { EcadWorkspace } from "./tsci.js";
+import type { EcadWorkspace } from "./workspace.js";
 
 export interface DesignStep {
   readonly step: string;
@@ -60,15 +61,6 @@ export interface DesignRequest {
   readonly signal?: AbortSignal;
 }
 
-function pcbOf(kicadDir: string): string {
-  const name = readdirSync(kicadDir).find((item) => item.endsWith(".kicad_pcb"));
-  return name === undefined ? "" : join(kicadDir, name);
-}
-
-/** 构建目录里的根图：分页图的子页也满足 *.kicad_sch，不能随机挑到 _p1（S288）。 */
-function schOf(kicadDir: string): string {
-  return pickRootSchematic(kicadDir);
-}
 
 /**
  * 网表建板的原理图来源（S255）：显式参数 → hardware/schematic → hardware 根 → 上次构建目录。
@@ -104,57 +96,54 @@ function embeddedCandidates(workspace: EcadWorkspace, keep: string): string[] {
 
 
 /**
- * 构建来源（S257）：`netlist` 强制走网表；`tscircuit` 强制旧路；`auto` 有原理图就走网表。
- * 未设置按 auto（S261 起默认走网表），这一层只负责把「选哪条路」变成可测的纯函数。
+ * 建板与验收的纯判定（S290）：来源只剩网表，结果只需「采用 / 拒绝」。
  */
 /**
- * 网表建板的结果是否直接采用（S261）。
+ * 网表建板的结果是否采用（S290）。
  *
- * 默认切到 auto 后，第一次用网表建板可能因为「本机缺 kicad-cli / pcbnew 起不来 /
- * 自定义封装找不到」而只能建出缺件的板。显式指定 netlist 的工程该看到错误，
- * 而不是被悄悄换回旧路；auto 则宁可退回 tscircuit，也不交付一块缺件的板。
+ * 缺件（找不到封装）或建板失败一律拒绝：没有第二条路可退，交一块缺件的板
+ * 比报错更糟——用户看不出少装了哪几件，也查不到该补哪个封装。
+
  */
 export function netlistAcceptance(input: {
-  readonly explicit: boolean;
+  /** 只保留含义，不再参与分支：旧调用方仍会传，取值不影响结论。 */
+  readonly explicit?: boolean;
   readonly ok: boolean;
   readonly skipped: number;
-  /** 工程带手写模型（source.project.json）：只有网表这一条路，没有旧路可退。 */
+  /** 手写模型工程也只有这一条路，留着是为了不改调用方签名（S290）。 */
   readonly handwritten?: boolean;
-}): "accept" | "fallback" | "reject" {
-  const pinned = input.explicit || input.handwritten === true;
-  if (!input.ok) return pinned ? "reject" : "fallback";
-  // 手写模型建出的板缺件时不能「照样交付」，也不能「换条路重来」：换路等于把完整设计改成
-  // 一份缺件的板，用户还看不出缺哪几件。直接拒绝并列出缺件，才是可行动的结论（S285）。
-  if (input.skipped > 0 && input.handwritten === true) return "reject";
-  if (input.skipped > 0 && !input.explicit) return "fallback";
+}): "accept" | "reject" {
+  // 缺件与失败一律拒绝（S290）：没有第二条建板路可退，交一块缺件的板比报错更糟。
+  if (!input.ok) return "reject";
+  // 手写模型建出的板缺件时同样只能拒绝：补封装后重跑，没有别的路可换。
+  // 列出缺哪几件，用户才知道该补哪个封装（S285 / S290）。
+  if (input.skipped > 0) return "reject";
+
   return "accept";
 }
 
-/** 这次设计是否真的要用 tscircuit 运行时。
+/**
+ * 建板来源只剩网表一条路（S290）。
  *
- * 有 .kicad_sch 或手写模型（source.project.json）时，建板整条路都在 KiCad 侧走完，
- * 再逼用户先备好 tscircuit 依赖既没必要、也让 source 模式显得仍然依赖它（S280）。
+ * `DSH_ECAD_PCB_SOURCE` 仍认 netlist / auto / 空值；写成 tscircuit 是旧配置，
+ * 这里明确报错而不是静默换路——否则用户会以为自己还在用旧后端建板。
  */
-export function designRequiresRuntime(workspace: EcadWorkspace): boolean {
-  if (findSourceSchematic(workspace) !== "") return false;
-  // 手写模型按工程根查：workspace.root 是 hardware/，而标准位置 hardware/schematic/ 已经是它的子目录，
-  // 再拿 root 当项目目录会漏掉整层（S280 实测：source 在 hardware/schematic 时仍被判成需要 tscircuit）。
-  return findSourceFile(workspace.projectDir) === null;
-}
 
-export function choosePcbSource(
-  workspace: EcadWorkspace,
-  envValue: string | undefined,
-  explicit?: string,
-): "netlist" | "tscircuit" {
+export function choosePcbSource(envValue: string | undefined): { ok: true } | { ok: false; error: string } {
+
+
+
+
+
   const mode = (envValue ?? "").trim().toLowerCase();
-  if (mode === "netlist" || mode === "tscircuit") return mode;
-  // 手写模型还没有 .kicad_sch，但建板时流水线会先出图再走同一条网表路，所以它也算「有图这一侧」；
-  // 不这样判，auto 会把它当旧路，逼人为了跑一次设计先装 tscircuit 运行时（S280）。
-  const hasSource = findSourceFile(workspace.projectDir) !== null;
-  if (mode === "auto") return findSourceSchematic(workspace, explicit) === "" && !hasSource ? "tscircuit" : "netlist";
-  // 未设置/未知都按 auto：有原理图或手写模型就走网表，失败或都没有再回退 tscircuit（S261 / S280）。
-  return findSourceSchematic(workspace, explicit) === "" && !hasSource ? "tscircuit" : "netlist";
+  if (mode === "tscircuit") {
+    return {
+      ok: false,
+      error: "tscircuit 构建已移除（S290）：删掉 DSH_ECAD_PCB_SOURCE=tscircuit；"
+        + "建板改走原理图导网表（.kicad_sch 或 hardware/schematic 下的手写模型）。",
+    };
+  }
+  return { ok: true };
 }
 export async function runEcadDesign(request: DesignRequest): Promise<DesignResult> {
   const { subprocess, toolchain, workspace } = request;
@@ -164,35 +153,24 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
     steps.push({ step, ok, detail, ms: Date.now() - startedAt });
   };
 
-  // 1. 预检封装：同坐标焊盘会让布线器放弃整板，先看清再决定要不要降级。
+  // 1. 预检（S290）：没有 .circuit.tsx 可预检了——建板从原理图网表出发，
+  // 同坐标焊盘与缺件由网表建板自己报（缺件直接拒绝，见 netlistAcceptance）。
   let started = Date.now();
-  const entries = existsSync(workspace.circuitDir)
-    ? readdirSync(workspace.circuitDir).filter((name) => name.endsWith(".circuit.tsx"))
-    : [];
-  const entry = request.entry === undefined || request.entry === "" ? (entries[0] ?? "") : request.entry;
-  const tsxFile = entry === "" ? "" : join(workspace.circuitDir, entry);
-  const precheck = tsxFile === ""
-    ? { ok: true, error: "", checked: 0, blockers: [], notes: [] }
-    : await precheckFootprints(tsxFile, { signal: request.signal });
-  record(
-    "预检",
-    precheck.ok,
-    precheck.blockers.length === 0
-      ? "封装检查通过（" + String(precheck.checked) + " 个）"
-      : "发现 " + String(precheck.blockers.length) + " 组同坐标焊盘，构建将跳过自动布线",
-    started,
-  );
 
-  // 2. 构建：有原理图默认走网表（S261），失败或缺件自动回退 tscircuit；`DSH_ECAD_PCB_SOURCE` 可强制任一路。
-  // 两条路都归一到「kicadDir 里同时有 .kicad_sch 与 .kicad_pcb」，后面几步只认这两个文件。
+  // 2. 构建：从原理图导网表建板（S261）。S290 起这是唯一来源——旧的 tscircuit 回退已删除，
+  // 环境变量写成 tscircuit 时直接报错，而不是静默换一条已经不存在的基础设施。
+  // 产物统一是「kicadDir 里同时有 .kicad_sch 与 .kicad_pcb」，后面几步只认这两个文件。
   started = Date.now();
-  const pcbSource = choosePcbSource(workspace, process.env["DSH_ECAD_PCB_SOURCE"], request.schematicFile);
-  const explicitNetlist = (process.env["DSH_ECAD_PCB_SOURCE"] ?? "").trim().toLowerCase() === "netlist";
-  let builtFromNetlist = false;
+  const sourceDecision = choosePcbSource(process.env["DSH_ECAD_PCB_SOURCE"]);
+  if (!sourceDecision.ok) {
+    record("构建", false, sourceDecision.error, started);
+    return { ok: false, error: sourceDecision.error, steps, kicadDir: "", pcbFile: "", schematicFile: "", notes };
+  }
   let kicadDir = "";
   let pcbFile = "";
   let schematicFile = "";
-  if (pcbSource === "netlist") {
+  // 只有一个来源，块只是为了把建板变量限定在一处。
+  {
     let source = findSourceSchematic(workspace, request.schematicFile);
     if (source === "") {
       // 没有 .kicad_sch 但有手写模型（source.project.json）时先出图（S280）：
@@ -259,58 +237,21 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
       started,
     );
     const handwritten = findSourceFile(workspace.projectDir) !== null;
-    const verdict = netlistAcceptance({ explicit: explicitNetlist, ok: made.ok, skipped: made.skipped.length, handwritten });
+    const verdict = netlistAcceptance({ ok: made.ok, skipped: made.skipped.length, handwritten });
     if (verdict === "reject") {
       const missing = made.skipped.slice(0, 8).join("、") + (made.skipped.length > 8 ? " 等" : "");
       return {
         ok: false,
         error: made.ok
           ? "网表建板缺 " + String(made.skipped.length) + " 件封装：" + missing
-            + "。手写模型工程不回落 tscircuit：补齐 footprint（或在封装库里加上这几个）后重试。"
+            + "。补齐 footprint（或在封装库里加上这几个）后重试。"
           : made.error,
         steps, kicadDir: "", pcbFile: "", schematicFile: "", notes,
       };
     }
-    if (verdict === "accept") {
-      builtFromNetlist = true;
-    } else {
-      notes.push(
-        "网表建板不可用，已回退 tscircuit：" + (made.ok ? "有 " + String(made.skipped.length) + " 件找不到封装" : made.error),
-      );
-    }
+
   }
-  // builtFromNetlist 为 false 时走旧路；显式 netlist 的失败已在上面 return。
-  if (!builtFromNetlist) {
-    // 旧路要的运行时本插件已不再代装（S262）：缺它时先给结论，不去跑一次注定失败的构建。
-    if (!runtimeReady(join(workspace.circuitDir)) && !runtimeReady(ecadRuntimeDir())) {
-      record("构建", false, "旧路运行时缺失（P4 起不再代装）", started);
-      return {
-        ok: false,
-        error: "网表建板不可用，且本机没有 tscircuit 运行时（P4 起插件不再代装）。"
-          + "可以：① 修好网表路（检查 kicad-cli / pcbnew / 封装库）；② 在 " + workspace.circuitDir
-          + " 下 `npm install tscircuit` 后重试旧路。",
-        steps, kicadDir: "", pcbFile: "", schematicFile: "", notes,
-      };
-    }
-    // tscircuit 只在旧路加载：网表建板的工程不该为一个不用的后端付启动成本（S258）。
-    const { runTsciBuild } = await import("./tsci.js");
-    const built = await runTsciBuild({
-      subprocess,
-      toolchain,
-      workspace,
-      ...(entry === "" ? {} : { entry }),
-      ...(precheck.blockers.length > 0 ? { routingDisabled: true } : {}),
-      signal: request.signal,
-    });
-    notes.push(...built.notes);
-    record("构建", built.ok, built.ok ? "KiCad 工程已生成（" + String(Math.round(built.durationMs / 1000)) + " s）" : built.error, started);
-    kicadDir = built.kicadProjectDir;
-    if (!built.ok || kicadDir === "") {
-      return { ok: false, error: built.error, steps, kicadDir: "", pcbFile: "", schematicFile: "", notes };
-    }
-    pcbFile = pcbOf(kicadDir);
-    schematicFile = schOf(kicadDir);
-  }
+
   // 工艺档按铜层数取（S149）：布线器、DRC 规则、可制造性判据共用同一档，
   // 否则线按 0.1 布、规则按 0.2 判，整板都会报间距不足。
   const copperLayers = countCopperLayers(kicadDir);
@@ -416,12 +357,7 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
       const again = ensureDesignRules(kicadDir, rules.floor);
       if (again.changed.length > 0) notes.push("布线器重写了网络类，已按同一档再次对齐：" + again.changed.join("、"));
       // 布线器的平面步骤只画 zone 边界、不填铜；不补这一步，kicad-cli 会把 GND 焊盘判成未连接（S254）。
-      const filled = await fillZones({
-        subprocess,
-        python: toolchain.python,
-        pcbFile,
-        ...(request.signal === undefined ? {} : { signal: request.signal }),
-      });
+      const filled = await fillZones(subprocess, toolchain, pcbFile, request.signal);
       if (filled.ok) notes.push("已重铺铜：" + pcbFile);
       else notes.push("重铺铜失败：" + filled.error);
     }

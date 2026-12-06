@@ -12,7 +12,8 @@
  * 3. 与工艺规则同文件（`<工程>.kicad_dru`），一次写全、可重复写：基础档在前，阻抗规则在后。
  */
 
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { pickProjectFile } from "../pcb-file.js";
 import { basename, join } from "node:path";
 import { analyzeStackup, presetForLayers, type ImpedanceSuggestion, type StackupPreset } from "./stackup.js";
 import { analyzeEmcDeep } from "./emc-deep.js";
@@ -120,8 +121,8 @@ export function planImpedance(kicadDir: string, boardText: string, boardFile: st
   notes.push("规则只作用于点名的网络；其它网络仍按工艺下限判。");
 
   if (!existsSync(kicadDir)) return { ...EMPTY, boardFile, error: "KiCad 工程目录不存在：" + kicadDir };
-  const project = readdirSync(kicadDir).find((name) => name.endsWith(".kicad_pro"));
-  if (project === undefined) return { ...EMPTY, boardFile, error: "没有 .kicad_pro：" + kicadDir };
+  const project = pickProjectFile(kicadDir);
+  if (project === "") return { ...EMPTY, boardFile, error: "没有 .kicad_pro：" + kicadDir };
   const stem = basename(project, ".kicad_pro");
   const rulesFile = join(kicadDir, stem + ".kicad_dru");
 

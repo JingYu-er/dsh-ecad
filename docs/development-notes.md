@@ -1,3 +1,21 @@
+### 二百八十二、双实现审计落地：删 tscircuit 构建、七处随手挑文件收敛、CLI 与工具共用一条流水线（S290）
+
+判断：用户问「旧代码和新代码堆叠，逻辑混乱臃肿」。三路并行按行号审完 155 个 .ts，结论不是「两套系统并行」，而是四类问题：① 修法只覆盖一半（分页认根图只修了 `.kicad_sch` 一侧，`.kicad_pcb` 还有 7 处 `readdirSync().find()`）；② 同一能力两份实现（铺铜、电源分析、符号切片、设计计划落盘、CLI 与工具入口）；③ 看着有其实不通（弃用工具仍注册、schema 少参数、指纹表没人校验、自述兜底其实硬失败）；④ 纯死代码。全表条目与行号在 `docs/legacy-audit-s290.md`。
+
+改法（按 P0→P2 落地）：
+- **B1 旧报告**（`checks.ts`）：新增 `clearStaleReport` 与 `freshReportText`，跑 ERC/DRC 前先删旧报告；超时后报告没刷新直接 `ok:false`，不再拿上一轮结果冒充本轮。此前 demo 实测过 `ecad_check` 报 20 error 而 `kicad-cli` 是 0。
+- **B2 随手挑文件**：新建 `src/engine/ecad/pcb-file.ts`（`pickBoardFile` / `pickProjectFile` / `isWorkingArtifact`），`normalize.ts`、`dfm.ts`、`pcb/rules.ts`、`pcb/impedance.ts` 全部改走它；排除点开头、`.bak`、`.norm./.auto./.own.`、`-backup/_backup`，优先 `.kicad_pro` 同名板。
+- **B4 tscircuit 收口**：删 `ecad_build` 工具、`tsci.ts`、`import.ts`、`tools/import-circuit.ts`（工具数 56→54）；工作区职责迁到 `workspace.ts`，初始化只建 `schematic/kicad/libs/out`；落位改为网表优先，保留 `legacyCircuit` 开关读旧 `circuit.json`。
+- **B3 铺铜**：`netlist-board.ts` 删本地 `fillZones` 与 `SCRIPT_FILL`，统一调 `pcb/zone-fill.ts`。
+- **A1**：`scripts/emit-from-source.mjs` 从「自己拼 emitSchematic 并直接判成功」改成薄壳调 `runSourcePipeline`，退出码跟 `result.ok` 走——以前 CLI 说成功、工具说失败，同一个工程两种结论。
+- **A2/A3/A4/A5/A6/A8**：设计计划写盘抽 `prepareDesignPlan`（单页/分页共用一份）；`frame-metrics.ts` 读 vendor `frame-style.json` 得标题/行距，不再手抄 `NOTE_*`；符号切片统一 `sliceSymbolRecord`；删 `LEGACY_SUBSET` 作者机路径回退；`verifyVendored()` 在 import vendor builder 前核 sha256（不符只进 warnings，不拦出图）；`gate.ts` 头注释改写成真实的 8 条判据（原来指向不存在的 `03-验收检查.ps1`）。
+- **C1 不采纳审计建议**：`ecad_pcb_route` 保留——它是 KRT 缺失时唯一的降级布线器，删掉就只剩硬失败；改为把 autoroute 的描述说成实话（不再承诺自动兜底）。
+- **parity 误连（本轮实测修）**：`nets.ts` 的引脚吸附以前「端点 + 线身投影」都收，把压过 VSS 引出线中段的 `U1.VSSA` 并进 GND，对账凭空多 2 个端点；现在引脚只认导线端点（`snapToWire` 去掉线身分支），结点/标号压线仍走 `attach` 的线身分支（`allowBody`）。
+
+证据：`npx tsc --noEmit` 退出 0；`npm run build` 573.0 KB；全量 `node test/run-units.mjs` → **TOTAL pass=521 fail=0**（删掉三个 tscircuit 构建用例，`ecad-units` 由崩到 85 条全绿）；demo 用新薄壳重出 6 页：验收 8 条通过、端点对账 93/93 一致、`kicad-cli sch erc` **18 warning / 0 error**。
+
+教训：① 「两份实现」多半不是有意备份，而是没人删干净——删之前先找唯一消费者（`ecad_pcb_route` 就是被它的消费者救下来的）；② 「说明比代码乐观」也是缺陷：承诺兜底却硬失败，要改的是文案；③ 能力删了测试必须跟着删，否则一个套件崩会把整轮回归拖成不可读。
+
 ### 二百七十九、建板目录只搬了根图，分页在 KiCad 里变成一页（S288）
 
 判断：用户在板工程（`hardware/kicad/`）里打开原理图只看到一页，而 `hardware/schematic/` 里明明是 6 个子页。这不是分页没做，是**搬运只搬了入口**：`design.ts` 用 `copyFileSync` 把源图根文件拷进建板目录，根图里的 `(property "Sheetfile" "xxx_p1.kicad_sch")` 记的是相对文件名，子页没跟过去，KiCad 打开时整棵层次树断链，只剩根页。

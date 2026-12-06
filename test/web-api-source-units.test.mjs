@@ -21,17 +21,17 @@ async function readBom(root) {
 test("GET /ecad/bom：有 circuit.json 时仍是旧路，source 标 circuit.json（S271）", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "s271-circuit-"));
   try {
-    const dist = path.join(root, "hardware", "circuit", "dist", "board");
-    fs.mkdirSync(path.join(dist, "kicad"), { recursive: true });
-    fs.writeFileSync(path.join(dist, "circuit.json"), JSON.stringify([
+    const hardware = path.join(root, "hardware");
+    fs.mkdirSync(path.join(hardware, "kicad"), { recursive: true });
+    fs.writeFileSync(path.join(hardware, "circuit.json"), JSON.stringify([
       { type: "source_component", source_component_id: "s1", name: "R1", ftype: "simple_resistor", display_resistance: "1k", supplier_part_numbers: { jlcpcb: ["C1"] } },
       { type: "cad_component", source_component_id: "s1", model_step_url: "https://kicad-mod-cache.tscircuit.com/Resistor_SMD/R_0402_1005Metric.step" },
     ]), "utf8");
-    fs.writeFileSync(path.join(dist, "kicad", "board.kicad_pcb"), "(kicad_pcb (version 20241229) (layers (0 \"F.Cu\" signal)))", "utf8");
+    fs.writeFileSync(path.join(hardware, "kicad", "board.kicad_pcb"), "(kicad_pcb (version 20241229) (layers (0 \"F.Cu\" signal)))", "utf8");
     const bom = await readBom(root);
     assert.equal(bom.ok, true, bom.error);
     assert.equal(bom.source, "circuit.json");
-    assert.equal(bom.sourceFile, path.join(dist, "circuit.json"));
+    assert.equal(bom.sourceFile, path.join(hardware, "circuit.json"));
     assert.equal(bom.componentCount, 1);
     assert.deepEqual(bom.lines[0].refs, ["R1"]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }

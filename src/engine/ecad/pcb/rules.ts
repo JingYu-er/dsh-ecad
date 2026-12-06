@@ -6,7 +6,8 @@
  * 布出来的线就会「合规于 0.09、违规于 0.2」。这里统一抬到工艺下限，再交给布线器。
  */
 
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { pickBoardFile, pickProjectFile } from "../pcb-file.js";
 import { join } from "node:path";
 
 export interface DesignRuleFloor {
@@ -63,9 +64,9 @@ export function druFloorForLayers(copperLayers: number): DesignRuleFloor {
 export function countCopperLayers(kicadDir: string): number {
   let board = "";
   try {
-    const name = readdirSync(kicadDir).find((item) => item.endsWith(".kicad_pcb"));
-    if (name === undefined) return 4;
-    board = readFileSync(join(kicadDir, name), "utf8");
+    const boardFile = pickBoardFile(kicadDir);
+    if (boardFile === "") return 4;
+    board = readFileSync(boardFile, "utf8");
   } catch {
     return 4;
   }
@@ -101,8 +102,7 @@ interface ProjectFile {
 /** 在目录里找唯一的 `.kicad_pro`。 */
 export function findProjectFile(kicadDir: string): string {
   try {
-    const name = readdirSync(kicadDir).find((item) => item.endsWith(".kicad_pro"));
-    return name === undefined ? "" : join(kicadDir, name);
+    return pickProjectFile(kicadDir);
   } catch {
     return "";
   }

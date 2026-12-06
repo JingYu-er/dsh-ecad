@@ -12,15 +12,18 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { resolveSymbolLibrary } from "./symbol-library.js";
+import { resolveSymbolLibrary, sliceSymbolRecord } from "./symbol-library.js";
 import {
   VENDORED_TEMPLATES,
   loadUpstreamBuilder,
+  vendoredWarnings,
+  type UpstreamBuilder,
   type UpstreamPoint,
   type UpstreamRegion,
   type UpstreamSchematic,
 } from "./upstream.js";
 import { buildRootSheet, isPowerNet, planPages, type PageSpec } from "./pages.js";
+import { NOTE_FRAME_ROOM, NOTE_LINE_HEIGHT, NOTE_TITLE_OFFSET } from "./frame-metrics.js";
 
 /** 版图常数全部取 1.27 的整数倍：builder 的栅格检查会拒绝半格坐标。 */
 const GRID_MM = 1.27;
@@ -314,11 +317,8 @@ const NOTE_WIDTH = 40;
 /** 折行后的行数区间：太短撑不开版面，太长会吃掉器件区。 */
 const NOTE_MIN_LINES = 2;
 const NOTE_MAX_LINES = 6;
-/** 说明的行高与图框上下留白，与 vendor 的 frame-style.json 一致（lineHeight 2.54 / 3.81）。 */
-const NOTE_LINE_HEIGHT = 2.54;
-const NOTE_FRAME_ROOM = 7.62;
-/** 说明首行相对框顶的偏移：标题偏移 3.81 + 行高 2.54，与 vendor 的 descriptionY 同一个数。 */
-const NOTE_TITLE_OFFSET = 3.81;
+// 说明的行高与首行偏移不在这里写死：统一从 vendor 的 frame-style.json 读（frame-metrics.ts），
+// 单页、分页与单测才共用同一组数。
 
 function noteWidth(length: number): number {
   const target = Math.max(NOTE_MIN_LINES, Math.min(NOTE_MAX_LINES, Math.ceil(length / NOTE_WIDTH)));
@@ -665,15 +665,8 @@ function resolveAnySymbol(libId: string, options: EmitOptions) {
   return null;
 }
 
-/** 从一个符号库文本里切出顶层符号正文：到下一个顶层符号为止（顶层符号前没有制表符）。 */
-function sliceSymbolBody(text: string, name: string): string | null {
-  const start = text.indexOf('(symbol "' + name + '"');
-  if (start < 0) return null;
-  const boundary = /\n {0,2}\(symbol "/gu;
-  boundary.lastIndex = start + 1;
-  const next = boundary.exec(text);
-  return text.slice(start, next === null ? undefined : next.index);
-}
+// 符号正文的切片在 symbol-library.ts（sliceSymbolRecord）：那里用 parseSexpr 复核边界，
+// 不会把属性值里的同名文字当成符号起点。
 
 /**
  * 某个符号里所有 power_out 引脚号：PWR_FLAG 只挂「没人驱动」的电源网。
@@ -695,7 +688,7 @@ function powerOutPins(libId: string, options: EmitOptions): Set<string> {
     } catch {
       return;
     }
-    const body = sliceSymbolBody(text, name);
+    const body = sliceSymbolRecord(text, name);
     if (body === null) return;
     // 引脚块里 power_out 之后最近的 number 就是这只脚；非贪婪只吃到第一次出现。
     const pattern = /\(pin\s+power_out\b[\s\S]*?\(number\s+"([^"]+)"/gu;
@@ -710,6 +703,31 @@ function powerOutPins(libId: string, options: EmitOptions): Set<string> {
   };
   visit(resolved.libraryPath, resolved.symbolName, 0);
   return outs;
+}
+
+/**
+ * 建设计计划并落盘；单页与分页共用这一份实现。
+ *
+ * 为什么抽出来：两处各写一遍时，分页那条路径漏了 reuseDesignPlan 判断（S290 审计 A2），
+ * 重跑会拿子页内容覆盖总计划，而 builder 拿计划当硬门，于是「复用」只在单页生效。
+ * 现在写不写、何时因计划太短抛错都只有这里决定。
+ */
+function prepareDesignPlan(
+  builder: UpstreamBuilder,
+  model: EmitModel,
+  options: EmitOptions,
+): { path: string; sha256: string } {
+  mkdirSync(options.outDir, { recursive: true });
+  const designPlanPath = options.designPlanPath ?? join(options.outDir, "design-plan.md");
+  const planText = buildDesignPlan(model);
+  // 分页写出时计划由总模型统一写一次，子页只复用：每页各写一份会把计划改成「只有这一页」的样子。
+  const reusePlan = options.reuseDesignPlan === true && existsSync(designPlanPath);
+  if (!reusePlan) {
+    if (planText.trim().length < 200) throw new Error("设计计划短于 200 字，builder 会拒收");
+    writeFileSync(designPlanPath, planText, "utf8");
+  }
+  const designPlan = builder.readDesignPlan(designPlanPath);
+  return { path: designPlan.path, sha256: designPlan.sha256 };
 }
 
 /**
@@ -730,17 +748,8 @@ export async function emitSchematic(model: EmitModel, options: EmitOptions): Pro
   const builder = await loadUpstreamBuilder();
   const snap = (value: number): number => builder.snapGrid(value);
 
-  mkdirSync(options.outDir, { recursive: true });
-  const designPlanPath = options.designPlanPath ?? join(options.outDir, "design-plan.md");
-  const planText = buildDesignPlan(model);
-  // 分页写出时计划由总模型统一写一次，子页只复用：每页各写一份会把计划改成「只有这一页」的样子，
-  // 而 builder 拿计划当硬门，计划与图纸对不上时它拒收的是整页。
-  const reusePlan = options.reuseDesignPlan === true && existsSync(designPlanPath);
-  if (!reusePlan) {
-    if (planText.trim().length < 200) throw new Error("设计计划短于 200 字，builder 会拒收");
-    writeFileSync(designPlanPath, planText, "utf8");
-  }
-  const designPlan = builder.readDesignPlan(designPlanPath);
+  const designPlan = prepareDesignPlan(builder, model, options);
+  const designPlanPath = designPlan.path;
 
   const powerNets = model.powerNets ?? {};
   const sch: UpstreamSchematic = new builder.Schematic({
@@ -752,7 +761,8 @@ export async function emitSchematic(model: EmitModel, options: EmitOptions): Pro
     ...(Object.keys(powerNets).length > 0 ? { requiredPowerSymbols: { ...powerNets } } : {}),
   });
 
-  const warnings: string[] = [];
+  // vendor 指纹不一致不拦写出，但必须让人看见（见 upstream.ts 的 vendoredWarnings）。
+  const warnings: string[] = [...vendoredWarnings];
   const skips: EmitSkip[] = [];
   // offset = 区域原点的绝对坐标：region.pin() 给局部坐标，锚定标签基线时要换算回同一个空间。
   const placements = new Map<
@@ -1181,11 +1191,8 @@ async function emitPaged(model: EmitModel, options: EmitOptions): Promise<EmitRe
   if (plans.length === 0) throw new Error("分页结果为空：没有功能块可分");
 
   const paper: EmitPaper = model.paper ?? options.paper ?? (model.parts.length > 40 ? "A3" : "A4");
-  mkdirSync(options.outDir, { recursive: true });
-  const designPlanPath = options.designPlanPath ?? join(options.outDir, "design-plan.md");
-  const planText = buildDesignPlan(model);
-  if (planText.trim().length < 200) throw new Error("设计计划短于 200 字，builder 会拒收");
-  writeFileSync(designPlanPath, planText, "utf8");
+  // 计划与单页走同一入口；这里也必须过 reuseDesignPlan，否则子页重跑会把总计划改成单页口径。
+  const designPlanPath = prepareDesignPlan(await loadUpstreamBuilder(), model, options).path;
 
   // 端口名里的层级分隔符先换掉，各页与根图纸用同一张表，跨页才连得上。
   const portLabels: Record<string, string> = {};

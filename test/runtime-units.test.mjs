@@ -1,55 +1,30 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
 
-import { ensureEcadRuntime, runtimeReady } from "../lib/engine/ecad/runtime.js";
+import * as runtime from "../lib/engine/ecad/runtime.js";
 
-// P4（S262）：插件不再代装 730 MB 的 tscircuit。这里用「一调用就失败」的假 subprocess 作证：
-// 就算 mode=auto，也不该再去跑 npm install。
-function fakeSubprocess() {
-  const calls = [];
-  return {
-    calls,
-    spawn(argv, options) {
-      calls.push({ argv, options });
-      let resolveDone;
-      const done = new Promise((resolve) => { resolveDone = resolve; });
-      resolveDone({ exitCode: 0, signal: null, spawnError: "", stdoutText: "", stderrText: "", durationMs: 0 });
-      return { done, stdout: { readFrom: () => "" }, stderr: { readFrom: () => "" } };
-    },
-  };
-}
+// S290：tscircuit 运行时整条移除，runtime.js 只留一句给人看的结论。
+// 旧导出必须真的消失——留着空壳会让调用方以为还能检测/安装。
+const LEGACY_EXPORTS = [
+  "ecadRuntimeDir",
+  "ensureEcadRuntime",
+  "ecadRuntimeStatus",
+  "linkRuntimeIntoProject",
+  "readRuntimeMeta",
+  "runtimeInstallMode",
+  "runtimeReady",
+];
 
-test("ensureEcadRuntime：auto 也不再装依赖，只给手工命令", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "dsh-runtime-p4-"));
-  try {
-    const subprocess = fakeSubprocess();
-    const r = await ensureEcadRuntime({ subprocess, dir, mode: "auto", timeoutMs: 1_000 });
-    assert.equal(r.ok, false);
-    assert.equal(r.installed, false);
-    assert.match(r.error, /不再代装/u);
-    assert.match(r.error, /npm\.cmd|npm/u);
-    assert.equal(subprocess.calls.length, 0, "不该再跑 npm install");
-    assert.deepEqual(r.notes, ["已跳过安装（P4）"]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("运行时已移除：只导出 ECAD_RUNTIME_RETIRED 这句结论", () => {
+  assert.deepEqual(Object.keys(runtime).sort(), ["ECAD_RUNTIME_RETIRED"]);
+  assert.equal(typeof runtime.ECAD_RUNTIME_RETIRED, "string");
+  assert.match(runtime.ECAD_RUNTIME_RETIRED, /tscircuit/u);
+  assert.match(runtime.ECAD_RUNTIME_RETIRED, /已移除|不再需要/u);
 });
 
-test("ensureEcadRuntime：已有 tscircuit/cli.mjs 时直接就绪，不装", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "dsh-runtime-p4-ok-"));
-  try {
-    mkdirSync(join(dir, "node_modules", "tscircuit"), { recursive: true });
-    writeFileSync(join(dir, "node_modules", "tscircuit", "cli.mjs"), "// stub\n", "utf8");
-    const subprocess = fakeSubprocess();
-    const r = await ensureEcadRuntime({ subprocess, dir, mode: "auto" });
-    assert.equal(runtimeReady(dir), true);
-    assert.equal(r.ok, true);
-    assert.equal(r.installed, false);
-    assert.equal(subprocess.calls.length, 0);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+test("运行时已移除：旧的检测/安装导出确实不存在", () => {
+  for (const name of LEGACY_EXPORTS) {
+    assert.equal(Object.hasOwn(runtime, name), false, "旧导出应删除：" + name);
+    assert.equal(runtime[name], undefined, "旧导出应删除：" + name);
   }
 });

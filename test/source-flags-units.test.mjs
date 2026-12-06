@@ -119,7 +119,7 @@ test("noConnect 网络接了多个端点 → 写盘前报 source.net.no_connect_
 test("手写模型缺封装判定 reject：不整条回退 tscircuit", () => {
   assert.equal(netlistAcceptance({ ok: true, skipped: 2, explicit: false, handwritten: true }), "reject");
   assert.equal(netlistAcceptance({ ok: false, skipped: 0, explicit: false, handwritten: true }), "reject");
-  assert.equal(netlistAcceptance({ ok: true, skipped: 2, explicit: false }), "fallback");
-  assert.equal(netlistAcceptance({ ok: false, skipped: 0, explicit: false }), "fallback");
+  assert.equal(netlistAcceptance({ ok: true, skipped: 2, explicit: false }), "reject");
+  assert.equal(netlistAcceptance({ ok: false, skipped: 0, explicit: false }), "reject");
   assert.equal(netlistAcceptance({ ok: true, skipped: 0, explicit: false }), "accept");
 });

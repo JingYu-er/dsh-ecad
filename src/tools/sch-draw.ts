@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import type { DshContext, JsonSchema, SubprocessService, ToolExec } from "../types.js";
 import { resolveProjectDir } from "./project-dir.js";
 import { resolveProjectLayout } from "../engine/project-layout.js";
-import { findLatestKicadBuild, planEcadWorkspace } from "../engine/ecad/tsci.js";
+import { findLatestKicadBuild, planEcadWorkspace } from "../engine/ecad/workspace.js";
 import { locateEcadToolchain } from "../engine/ecad/toolchain.js";
 import { runCapture } from "../engine/subprocess-runner.js";
 import {

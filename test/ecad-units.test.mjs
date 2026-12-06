@@ -22,7 +22,6 @@ import { analyzeLinks } from "../lib/engine/ecad/pcb/links.js";
 import { analyzeLayout, defaultSchematicFile } from "../lib/engine/ecad/pcb/layout-check.js";
 import { assignNetIds } from "../lib/engine/ecad/pcb/krt.js";
 import { readGerberSet } from "../lib/engine/ecad/pcb/gerber.js";
-import { absorbFromKicad, diffImport, readImportState, renderCircuitSource } from "../lib/engine/ecad/import.js";
 import { fetchEasyedaPackage, easyedaToKicadMod, parseEasyedaPackage } from "../lib/engine/ecad/easyeda.js";
 import { collectBoardModels, export3dArgv, exportBoard3d, renderBoard3d } from "../lib/engine/ecad/pcb/render3d.js";
 import { parseSwapOutput, runSwap } from "../lib/engine/ecad/pcb/swap.js";
@@ -63,13 +62,7 @@ import { resolveSearchConfig } from "../lib/data/search-roots.js";
 import { collectPackageFiles, packageHardware, verifyPackage } from "../lib/engine/ecad/package.js";
 import { createZip, listZipEntries } from "../lib/engine/ecad/zip.js";
 import { locateEcadToolchain } from "../lib/engine/ecad/toolchain.js";
-import {
-  findLatestKicadBuild,
-  initEcadWorkspace,
-  listCircuitEntries,
-  planEcadWorkspace,
-  runTsciBuild,
-} from "../lib/engine/ecad/tsci.js";
+import { findLatestKicadBuild, initEcadWorkspace, planEcadWorkspace } from "../lib/engine/ecad/workspace.js";
 
 function tempDir(prefix) {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -199,14 +192,13 @@ test("工具层：没有 hardware/ 时初始化落到 <工程>/hardware，而不
     const value = await def.execute({ projectDir: project }, { signal: new AbortController().signal });
     assert.equal(value.ok, true);
     assert.equal(value.root, join(project, "hardware"));
-    assert.ok(value.circuitDir.startsWith(join(project, "hardware")));
     for (const key of def.output.schema.required) assert.ok(key in value, "缺字段 " + key);
   } finally {
     rmSync(project, { recursive: true, force: true });
   }
 });
 
-test("初始化：建四个目录与最小 package.json，重复调用幂等", () => {
+test("初始化：只建四个目录（schematic/kicad/libs/out），重复调用幂等", () => {
   const project = tempDir("ecad-init-");
   try {
     const workspace = planEcadWorkspace(project, "");
@@ -216,69 +208,12 @@ test("初始化：建四个目录与最小 package.json，重复调用幂等", (
     const second = initEcadWorkspace(workspace);
     assert.equal(second.ok, true);
     assert.equal(second.created.length, 0);
-    assert.equal(listCircuitEntries(workspace.circuitDir).length, 0);
+    for (const dir of [workspace.schematicDir, workspace.kicadDir, workspace.libsDir, workspace.outDir]) {
+      assert.ok(existsSync(dir), "缺目录 " + dir);
+    }
+    assert.equal(existsSync(join(workspace.root, "circuit")), false, "S290 起不再建 circuit/");
   } finally {
     rmSync(project, { recursive: true, force: true });
-  }
-});
-
-test("构建：没初始化时提示先跑 ecad_init", async () => {
-  const project = tempDir("ecad-build-");
-  try {
-    const located = locateEcadToolchain({ DSH_ECAD_KICAD_ROOT: fakeKicadRoot() });
-    const workspace = planEcadWorkspace(project, "");
-    const built = await runTsciBuild({
-      subprocess: fakeSubprocess(),
-      toolchain: located.toolchain,
-      workspace,
-    });
-    assert.equal(built.ok, false);
-    assert.match(built.error, /ecad_init/u);
-  } finally {
-    rmSync(project, { recursive: true, force: true });
-  }
-});
-
-test("构建：装了工作区但没装依赖时提示 npm install，不静默卡住", async () => {
-  const root = fakeKicadRoot();
-  const project = tempDir("ecad-build2-");
-  try {
-    const located = locateEcadToolchain({ DSH_ECAD_KICAD_ROOT: root });
-    const workspace = planEcadWorkspace(project, "");
-    initEcadWorkspace(workspace);
-    const built = await runTsciBuild({ subprocess: fakeSubprocess(), toolchain: located.toolchain, workspace });
-    assert.equal(built.ok, false);
-    assert.match(built.error, /npm install/u);
-  } finally {
-    rmSync(project, { recursive: true, force: true });
-    rmSync(root, { recursive: true, force: true });
-  }
-});
-
-test("构建：argv 用 KiCad 自带的 bun 跑本地 cli.mjs，并带 --kicad-project", async () => {
-  const root = fakeKicadRoot();
-  const project = tempDir("ecad-build3-");
-  try {
-    const located = locateEcadToolchain({ DSH_ECAD_KICAD_ROOT: root });
-    const workspace = planEcadWorkspace(project, "");
-    initEcadWorkspace(workspace);
-    mkdirSync(join(workspace.circuitDir, "node_modules", "tscircuit"), { recursive: true });
-    writeFileSync(join(workspace.circuitDir, "node_modules", "tscircuit", "cli.mjs"), "export {};\n", "utf8");
-    const subprocess = fakeSubprocess({ exitCode: 1 });
-    const built = await runTsciBuild({ subprocess, toolchain: located.toolchain, workspace, entry: "board.circuit.tsx" });
-    assert.equal(built.ok, false);
-    assert.equal(subprocess.calls.length, 1);
-    const argv = subprocess.calls[0].argv;
-    assert.equal(argv[0], located.toolchain.bun);
-    assert.match(argv[1], /node_modules[\\/]tscircuit[\\/]cli\.mjs$/u);
-    assert.equal(argv[2], "build");
-    assert.equal(argv[3], "board.circuit.tsx");
-    assert.ok(argv.includes("--kicad-project"));
-    assert.ok(argv.includes("--svgs"));
-    assert.ok(!argv.includes("--routing-disabled"));
-  } finally {
-    rmSync(project, { recursive: true, force: true });
-    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -343,22 +278,6 @@ test("封装预检：同坐标焊盘按 A1/B12 这类成对列出，并驱动降
     assert.equal(pads.length, 5);
     assert.deepEqual(coincidentGroups(pads), [["A1", "B12"], ["A4", "B9"]]);
 
-    const located = locateEcadToolchain({ DSH_ECAD_KICAD_ROOT: fakeKicadRoot() });
-    const workspace = planEcadWorkspace(dir, "");
-    initEcadWorkspace(workspace);
-    mkdirSync(join(workspace.circuitDir, "node_modules", "tscircuit"), { recursive: true });
-    writeFileSync(join(workspace.circuitDir, "node_modules", "tscircuit", "cli.mjs"), "export {};\n", "utf8");
-    const subprocess = fakeSubprocess({ exitCode: 1 });
-    await runTsciBuild({
-      subprocess,
-      toolchain: located.toolchain,
-      workspace,
-      entry: "board.circuit.tsx",
-      routingDisabled: true,
-    });
-    const argv = subprocess.calls[0].argv;
-    assert.ok(argv.includes("--routing-disabled"));
-    assert.ok(argv.includes("--ignore-placement-drc"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -370,7 +289,7 @@ test("产物：没有构建结果时给下一步动作，不返回空路径", ()
     const workspace = planEcadWorkspace(project, "");
     const latest = findLatestKicadBuild(workspace);
     assert.equal(latest.ok, false);
-    assert.match(latest.error, /ecad_build/u);
+    assert.match(latest.error, /ecad_design/u);
   } finally {
     rmSync(project, { recursive: true, force: true });
   }
@@ -380,8 +299,8 @@ test("产物：多份构建里取最新的一份，并带上同目录的原理�
   const project = tempDir("ecad-latest2-");
   try {
     const workspace = planEcadWorkspace(project, "");
-    const old = join(workspace.circuitDir, "dist", "old", "kicad");
-    const fresh = join(workspace.circuitDir, "dist", "new", "kicad");
+    const old = join(workspace.kicadDir, "old");
+    const fresh = join(workspace.kicadDir, "new");
     for (const dir of [old, fresh]) mkdirSync(dir, { recursive: true });
     writeFileSync(join(old, "old.kicad_pcb"), "x", "utf8");
     writeFileSync(join(fresh, "new.kicad_pcb"), "y", "utf8");
@@ -1053,7 +972,7 @@ test("设计规则按层数取嘉立创常规档：多层 0.10、双层 0.127、
 test("最近构建跳过布线器的工作目录与派生板子（S150）", () => {
   const dir = tempDir("ecad-latest-");
   try {
-    const kicad = join(dir, "circuit", "dist", "board", "kicad");
+    const kicad = join(dir, "hardware", "kicad", "board");
     const working = join(kicad, "board.kicad_pcb.autoroute");
     mkdirSync(working, { recursive: true });
     const board = join(kicad, "board.kicad_pcb");
@@ -1072,7 +991,7 @@ test("最近构建跳过布线器的工作目录与派生板子（S150）", () =
     utimesSync(join(kicad, "board.own.kicad_pcb"), later, later);
     utimesSync(join(kicad, "board.own-plane.kicad_pcb"), later, later);
 
-    const found = findLatestKicadBuild({ kicadDir: join(dir, "empty"), circuitDir: join(dir, "circuit") });
+    const found = findLatestKicadBuild({ kicadDir: join(dir, "hardware", "kicad"), circuitDir: join(dir, "circuit") });
     assert.equal(found.ok, true);
     assert.equal(found.pcbFile, board);
     assert.equal(found.schematicFile, join(kicad, "board.kicad_sch"));
@@ -2052,95 +1971,6 @@ test("原理图编辑：重放走构建目录，第一次落盘、第二次只�
   assert.ok(empty.notes.some((note) => note.includes("还没有构建产物")));
 });
 
-const PCB = `(kicad_pcb (version 20241229) (generator "dsh-stm32")
-  (gr_line (start 0 0) (end 30 0) (layer "Edge.Cuts"))
-  (gr_line (start 30 0) (end 30 20) (layer "Edge.Cuts"))
-  (gr_line (start 30 20) (end 0 20) (layer "Edge.Cuts"))
-  (gr_line (start 0 20) (end 0 0) (layer "Edge.Cuts"))
-  (footprint "tscircuit:resistor_res0402" (layer "F.Cu") (at 5 5)
-    (property "Reference" "R1")
-    (property "Value" "10kΩ")
-    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net 1 "GND"))
-    (pad "2" smd rect (at 1 0) (size 0.6 0.6) (layers "F.Cu") (net ".R1 > .pin2 to .C1 > .pin2"))
-  )
-  (footprint "tscircuit:capacitor_cap0402" (layer "F.Cu") (at 12 5)
-    (property "Reference" "C1")
-    (property "Value" "100nF")
-    (property "Supplier Part Number" "C1525, C307331")
-    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net 1 "GND"))
-    (pad "2" smd rect (at 1 0) (size 0.6 0.6) (layers "F.Cu") (net ".R1 > .pin2 to .C1 > .pin2"))
-  )
-  (footprint "tscircuit:led_diode0603_anodepin2_cathodepin1" (layer "F.Cu") (at 20 5)
-    (property "Reference" "D1")
-    (property "Value" "LED")
-    (pad "1" smd rect (at 0 0) (size 0.6 0.6) (layers "F.Cu") (net "VCC"))
-    (pad "2" smd rect (at 1 0) (size 0.6 0.6) (layers "F.Cu") (net "VCC"))
-  )
-)`;
-
-test("吸收：网络按 tscircuit 的 A to B 名合并，元件值与封装还原（S172）", () => {
-  const dir = mkdtempSync(join(tmpdir(), "dsh-import-"));
-  const board = join(dir, "board.kicad_pcb");
-  writeFileSync(board, PCB);
-  const state = readImportState(board);
-  assert.equal(state.ok, true);
-  assert.equal(state.widthMm, 30);
-  assert.equal(state.heightMm, 20);
-  assert.deepEqual(state.parts.map((part) => part.ref), ["C1", "D1", "R1"]);
-  const c1 = state.parts.find((part) => part.ref === "C1");
-  assert.equal(c1?.value, "100nF");
-  assert.equal(c1?.footprint, "0402");
-  assert.deepEqual(c1?.suppliers, ["C1525", "C307331"]);
-  assert.equal(state.nets.length, 3);
-  const ground = state.nets.find((net) => net.name === "GND");
-  assert.deepEqual(ground?.pins, [{ ref: "C1", pin: "1" }, { ref: "R1", pin: "1" }]);
-  const pair = state.nets.find((net) => net.pins.some((pin) => pin.ref === "R1"));
-  assert.deepEqual(pair?.pins, [{ ref: "C1", pin: "2" }, { ref: "R1", pin: "2" }]);
-  const power = state.nets.find((net) => net.name === "VCC");
-  assert.deepEqual(power?.pins, [{ ref: "D1", pin: "1" }, { ref: "D1", pin: "2" }]);
-  rmSync(dir, { recursive: true, force: true });
-});
-
-test("吸收：生成的 TSX 用 jlcpcb 对象写料号、二极管补 pinLabels，电阻值去掉 Ω（S172）", () => {
-  const dir = mkdtempSync(join(tmpdir(), "dsh-import-"));
-  const board = join(dir, "board.kicad_pcb");
-  writeFileSync(board, PCB);
-  const state = readImportState(board);
-  const source = renderCircuitSource(state);
-  assert.ok(source.includes('<board width="30mm" height="20mm">'));
-  assert.ok(source.includes('resistance="10k"'));
-  assert.ok(source.includes('supplierPartNumbers={{ jlcpcb: ["C1525", "C307331"] }}'));
-  assert.ok(source.includes('pinLabels={{ "pin1": "cathode", "pin2": "anode" }}'));
-  assert.ok(source.includes('<trace from=".C1 > .pin2" to=".R1 > .pin2" />'));
-  rmSync(dir, { recursive: true, force: true });
-});
-
-test("吸收：diff 只报增删改，写盘前留 .bak，备份失败就不改源（S172）", () => {
-  const dir = mkdtempSync(join(tmpdir(), "dsh-import-"));
-  const board = join(dir, "board.kicad_pcb");
-  const source = join(dir, "index.circuit.tsx");
-  const circuitJson = join(dir, "circuit.json");
-  writeFileSync(board, PCB);
-  writeFileSync(source, "// 旧源\n");
-  writeFileSync(circuitJson, JSON.stringify([
-    { type: "source_component", name: "R1", ftype: "simple_resistor", value: "10k" },
-    { type: "source_component", name: "C1", ftype: "simple_capacitor", value: "100nF" },
-  ]));
-  const preview = absorbFromKicad(dir, { boardFile: board, sourceFile: source, circuitJsonFile: circuitJson });
-  assert.equal(preview.written, false);
-  assert.deepEqual(preview.diff.added, ["D1"]);
-  assert.deepEqual(preview.diff.changed, []);
-  assert.equal(readFileSync(source, "utf8"), "// 旧源\n");
-  const stored = absorbFromKicad(dir, { boardFile: board, sourceFile: source, circuitJsonFile: circuitJson, write: true });
-  assert.equal(stored.written, true);
-  assert.ok(readFileSync(source, "utf8").includes("由 dsh-ecad 从 KiCad 工程吸收"));
-  assert.ok(readdirSync(dir).some((name) => name.endsWith(".bak")));
-  const diff = diffImport(readImportState(board), readFileSync(circuitJson, "utf8"));
-  assert.deepEqual(diff.added, ["D1"]);
-  assert.equal(diff.removed.length, 0);
-  rmSync(dir, { recursive: true, force: true });
-  assert.equal(existsSync(dir), false);
-});
 
 // S173：器件导入用合成库，离线验证「复制封装 + 生成符号 + 登记库表」三件事。
 const SOIC8_MOD = `(footprint "SOIC-8_3.9x4.9mm_P1.27mm" (version 20260206) (generator "pcbnew")

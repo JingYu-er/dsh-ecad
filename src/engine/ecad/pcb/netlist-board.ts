@@ -22,7 +22,6 @@ import { parseKicadNetlist, planBoard } from "./board-plan.js";
 const HERE = dirname(fileURLToPath(import.meta.url));
 /** 脚本与源码同级放在仓库根；这里按模块位置反推，避免依赖 cwd。 */
 const SCRIPT_BUILD = resolve(HERE, "../../../../scripts/pcbnew-build.py");
-const SCRIPT_FILL = resolve(HERE, "../../../../scripts/pcbnew-fill.py");
 
 export interface NetlistBoardRequest {
   readonly subprocess: SubprocessService;
@@ -188,25 +187,7 @@ export async function buildBoardFromSchematic(request: NetlistBoardRequest): Pro
 }
 
 /**
- * 重铺铜：KRT 的平面步骤只画 zone 边界，不填铜。不补这一步，布线器报 0 open，
- * kicad-cli 仍会把 GND 焊盘算成未连接（S254 实测 7 条）。
+ * 注：本文件原来还导出一份 fillZones（调 scripts/pcbnew-fill.py）。它与 pcb/zone-fill.ts
+ * 的导出同名、行为却不同，调用方 import 错一个就会静默用错实现；填铜统一走 zone-fill.ts，
+ * 这里不再保留第二份（S290）。
  */
-export async function fillZones(request: {
-  subprocess: SubprocessService;
-  python: string;
-  pcbFile: string;
-  timeoutMs?: number;
-  signal?: AbortSignal;
-}): Promise<{ ok: boolean; error: string }> {
-  if (!existsSync(SCRIPT_FILL)) return { ok: false, error: "缺少 scripts/pcbnew-fill.py" };
-  const result = await runCapture(request.subprocess, {
-    argv: [request.python, SCRIPT_FILL, request.pcbFile],
-    cwd: dirname(SCRIPT_FILL),
-    timeoutMs: request.timeoutMs ?? 120_000,
-    maxBytes: 512 * 1024,
-    ...(request.signal === undefined ? {} : { signal: request.signal }),
-  });
-  if (result.spawnError !== null) return { ok: false, error: "填铜脚本起不来：" + result.spawnError };
-  if (result.exitCode !== 0) return { ok: false, error: "填铜失败：" + lastLine(result.stderr) };
-  return { ok: true, error: "" };
-}

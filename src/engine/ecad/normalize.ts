@@ -9,6 +9,7 @@
  */
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { pickBoardFile } from "./pcb-file.js";
 
 import { upsertLibEntries } from "./libs.js";
 import { join, relative } from "node:path";
@@ -238,11 +239,11 @@ export function materializeBoardLibraries(
 export function normalizeKicadProject(kicadDir: string, circuitJsonText: string, options: NormalizeOptions): NormalizeReport {
   const notes: string[] = [];
   const index = readCanonicalFootprints(circuitJsonText);
-  const pcbFile = readdirSync(kicadDir).find((name) => name.endsWith(".kicad_pcb"));
-  if (pcbFile === undefined) {
-    return { ok: false, renamed: [], unresolved: index.unresolved, copied: 0, notes: ["工程目录里没有 .kicad_pcb"] };
+  // 只认成品板：目录里可能留着 .norm./.auto./.own. 中间板与 -backup 备份（S290）。
+  const pcbPath = pickBoardFile(kicadDir);
+  if (pcbPath === "") {
+    return { ok: false, renamed: [], unresolved: index.unresolved, copied: 0, notes: ["工程目录里没有成品 .kicad_pcb（中间板与备份不算）"] };
   }
-  const pcbPath = join(kicadDir, pcbFile);
   const result = normalizePcbFootprintNames(readFileSync(pcbPath, "utf8"), index);
   if (result.renamed.length > 0) writeFileSync(pcbPath, result.text, "utf8");
 

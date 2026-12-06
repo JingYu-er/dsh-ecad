@@ -11,7 +11,7 @@ import { join } from "node:path";
 import type { DshContext, ToolExec } from "../types.js";
 import { resolveProjectDir } from "./project-dir.js";
 import { resolveProjectLayout } from "../engine/project-layout.js";
-import { findLatestKicadBuild, planEcadWorkspace } from "../engine/ecad/tsci.js";
+import { findLatestKicadBuild, planEcadWorkspace } from "../engine/ecad/workspace.js";
 import {
   editStorePath,
   readSchEdits,

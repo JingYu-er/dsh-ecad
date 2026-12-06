@@ -52,7 +52,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import { findRootSchematic, readSchematic } from "./schematic/model.js";
 import { layoutDiagram } from "./schematic/layout.js";
 import { checkSchematic } from "./schematic/checks.js";
-import { findLatestKicadBuild, listCircuitEntries, planEcadWorkspace, runTsciBuild } from "./ecad/tsci.js";
+import { findLatestKicadBuild, planEcadWorkspace } from "./ecad/workspace.js";
 import { exportEmbeddedLibraries } from "./ecad/libs.js";
 import { exportStep, runDrc, runErc } from "./ecad/checks.js";
 import { checkDfm, writeDru } from "./ecad/dfm.js";
@@ -94,7 +94,6 @@ import { EMPTY_SWAP, runSwap } from "./ecad/pcb/swap.js";
 import { EMPTY_EXPORT3D, exportBoard3d } from "./ecad/pcb/render3d.js";
 import { copyFileSync } from "node:fs";
 import { analyzePowerBudget } from "./ecad/pcb/power.js";
-import { analyzePower } from "./ecad/pcb/power-spec.js";
 import { collectBriefFacts, writeBriefs } from "./ecad/brief.js";
 import { readImpedancePlan } from "./ecad/pcb/impedance.js";
 import { checkNetGate, netGateSummary } from "./ecad/netgate.js";
@@ -105,7 +104,7 @@ import { ensurePrices, priceCachePath, readPriceCache } from "./datasheet/price.
 import { searchParts, searchCachePath } from "./datasheet/search.js";
 import { runEcadDesign } from "./ecad/design.js";
 import { readAutoState, writeAutoState } from "./ecad/autobuild.js";
-import { ecadRuntimeDir, runtimeBytes, runtimeInstallMode, runtimeReady } from "./ecad/runtime.js";
+import { ECAD_RUNTIME_RETIRED } from "./ecad/runtime.js";
 import { runSchematicReview } from "./schematic/review.js";
 import { datasheetStatus, ensureProjectDatasheets } from "./datasheet/auto.js";
 import { krtRoot, krtStatus, krtVersion } from "./ecad/pcb/krt.js";
@@ -359,7 +358,7 @@ export function resolvePanelFacts(input: {
   if (schematicFile !== "") return panelFactsFromSchematic(schematicFile, input.netlistText ?? "");
   return {
     ...EMPTY_PANEL_FACTS,
-    error: "没有 circuit.json，也没找到原理图：先跑一次 ecad_build，或把 .kicad_sch 放进 hardware/schematic",
+    error: "没有 circuit.json，也没找到原理图：先跑一次 ecad_design，或把 .kicad_sch 放进 hardware/schematic",
   };
 }
 
@@ -935,9 +934,9 @@ export async function handleWebApi(input: {
           libsDir: workspace.libsDir,
           outDir: workspace.outDir,
         },
-        initialized: existsSync(join(workspace.circuitDir, "package.json")),
+        initialized: workspace.initialized,
         installed,
-        entries: listCircuitEntries(workspace.circuitDir),
+        entries: [],
         latest: latest.ok
           ? { ok: true, error: "", kicadDir: latest.kicadDir, pcbFile: latest.pcbFile, schematicFile: latest.schematicFile }
           : { ok: false, error: latest.error, kicadDir: "", pcbFile: "", schematicFile: "" },
@@ -946,11 +945,7 @@ export async function handleWebApi(input: {
         datasheets: { ...datasheetStatus(projectDir), bytes: cacheBytes(datasheetCacheDir()) },
         // 两个层次分开报：共享运行时是机器级的一份（装一次所有工程共用），
         // installed 只表示"这个工程把它挂上了"，不能用它给共享运行时下结论。
-        runtime: (() => {
-          const dir = ecadRuntimeDir(env);
-          const ready = runtimeReady(dir);
-          return { ready, linked: installed, dir, mode: runtimeInstallMode(), bytes: ready ? runtimeBytes(dir) : 0 };
-        })(),
+        runtime: { ready: false, linked: false, dir: "", mode: "off", bytes: 0, note: ECAD_RUNTIME_RETIRED },
         autoBuild: readAutoState(projectDir),
         autoroute: (() => {
           const root = krtRoot();
@@ -1163,7 +1158,7 @@ export async function handleWebApi(input: {
     const latest = findLatestKicadBuild(workspace);
     const emptyMech = {
       ok: false,
-      error: latest.ok ? "还没有构建产物：先跑一次 ecad_build" : latest.error,
+      error: latest.ok ? "还没有构建产物：先跑一次 ecad_design" : latest.error,
       boardFile: "",
       savedTo: "",
       bytes: 0,
@@ -1540,7 +1535,6 @@ export async function handleWebApi(input: {
     const boardText = readFileSync(latest.pcbFile, "utf8");
     const budget = analyzePowerBudget(boardText, latest.pcbFile, netlist);
     if (!budget.ok) return ok({ power: { ...emptyPower, boardFile: latest.pcbFile, error: budget.error } });
-    const coarse = analyzePower(boardText, {});
     return ok({
       power: {
         ok: true,
@@ -1555,23 +1549,12 @@ export async function handleWebApi(input: {
         inputV: budget.inputV,
         efficiency: budget.efficiency,
         unfilled: budget.unfilled,
-        thin: coarse.thin.map((item) => ({
-          net: item.net,
-          layer: item.layer,
-          widthMm: item.widthMm,
-          requiredMm: item.requiredMm,
-          lengthMm: item.lengthMm,
-        })),
-        vias: coarse.vias.map((item) => ({
-          net: item.net,
-          currentA: item.currentA,
-          vias: item.vias,
-          needed: item.needed,
-          perViaA: item.perViaA,
-          ok: item.ok,
-        })),
-        powerFindings: coarse.findings.map((finding) => ({ ...finding })),
-        notes: [...budget.notes, ...coarse.notes],
+        // 细走线、过孔数与电源类发现原来由第二套粗算（power-spec）补，
+        // S290 只保留按电流算的预算那一套，这三栏留空比给两套数字更诚实。
+        thin: [],
+        vias: [],
+        powerFindings: [],
+        notes: [...budget.notes],
       },
     });
   }
@@ -2041,7 +2024,7 @@ export async function handleWebApi(input: {
     if (!located.ok || located.toolchain === null) return ok({ swap: { ...EMPTY_SWAP, ref, to: footprint, error: "找不到 KiCad 工具链：" + located.error } });
     const latest = findLatestKicadBuild(planEcadWorkspace(projectDir, resolveProjectLayout(projectDir).hardwareDir));
     if (!latest.ok || latest.pcbFile === "") {
-      return ok({ swap: { ...EMPTY_SWAP, ref, to: footprint, error: "还没有可用的 .kicad_pcb：先跑一次 ecad_build" } });
+      return ok({ swap: { ...EMPTY_SWAP, ref, to: footprint, error: "还没有可用的 .kicad_pcb：先跑一次 ecad_design" } });
     }
     if (located.toolchain.footprintDir === "") {
       return ok({ swap: { ...EMPTY_SWAP, ref, to: footprint, error: "没有找到 KiCad 封装库目录：检查 KiCad 安装" } });
@@ -2067,7 +2050,7 @@ export async function handleWebApi(input: {
     }
     const latest = findLatestKicadBuild(planEcadWorkspace(projectDir, resolveProjectLayout(projectDir).hardwareDir));
     if (latest === null || latest.pcbFile === "") {
-      return ok({ render3d: { ...base, error: "还没有可用的 .kicad_pcb：先跑一次 ecad_build，或在 KiCad 里存一次板子", models: [], missing: [], notes: [] } });
+      return ok({ render3d: { ...base, error: "还没有可用的 .kicad_pcb：先跑一次 ecad_design，或在 KiCad 里存一次板子", models: [], missing: [], notes: [] } });
     }
     const formatParam = query["format"] === "glb" || query["format"] === "step" ? query["format"] : "";
     if (formatParam !== "") {
@@ -2583,20 +2566,7 @@ export async function handleWebApi(input: {
         symbols: libs.symbolLibs.map((item) => ({ lib: item.lib, count: item.count })),
       };
     };
-    if (action === "build") {
-      const build = await runTsciBuild({ subprocess: input.deps.subprocess, toolchain: located.toolchain, workspace, svgs: true });
-      const latest = latestForCheck();
-      return ok({
-        ecadAction: {
-          action: action,
-          ok: build.ok,
-          error: build.error,
-          durationMs: Date.now() - started,
-          kicadDir: latest.ok ? latest.kicadDir : "",
-          notes: build.notes,
-        },
-      });
-    }
+    if (action === "build") return fail(409, "tscircuit 构建已移除（S290）：建板请用 ecad_design 从原理图导网表。");
     const latest = latestForCheck();
     if (!latest.ok) return fail(409, latest.error);
     if (action === "libs") {
@@ -2766,7 +2736,6 @@ export async function handleWebApi(input: {
     // 设置页「电路设计工具链」（S187）：把五处外部依赖的现状一次查完，只读。
     const located = locateEcadToolchain(envOf(input.deps));
     const toolchain = located.toolchain;
-    const runtimeDir = ecadRuntimeDir(envOf(input.deps));
     const routeRoot = krtRoot(envOf(input.deps));
     const krt = krtStatus(routeRoot);
     const poppler = locatePoppler(popplerDirs());
@@ -2791,12 +2760,7 @@ export async function handleWebApi(input: {
               model3dDir: toolchain.model3dDir,
               notes: [...toolchain.notes],
             },
-        runtime: {
-          ready: runtimeReady(runtimeDir),
-          dir: runtimeDir,
-          bytes: runtimeReady(runtimeDir) ? runtimeBytes(runtimeDir) : 0,
-          mode: runtimeInstallMode(),
-        },
+        runtime: { ready: false, dir: "", bytes: 0, mode: "off", note: ECAD_RUNTIME_RETIRED },
         autoroute: {
           ready: krt.ok,
           error: krt.error,
@@ -2888,7 +2852,7 @@ export async function serveBoardGlb(
   }
   const latest = findLatestKicadBuild(planEcadWorkspace(projectDir, resolveProjectLayout(projectDir).hardwareDir));
   if (latest === null || latest.pcbFile === "") {
-    sendJsonError(response, 404, "还没有可用的 .kicad_pcb：先跑一次 ecad_build，或在 KiCad 里存一次板子");
+    sendJsonError(response, 404, "还没有可用的 .kicad_pcb：先跑一次 ecad_design，或在 KiCad 里存一次板子");
     return;
   }
   const force = input.query["force"] === "1";

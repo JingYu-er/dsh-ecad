@@ -15,7 +15,7 @@ import { basename, dirname, join } from "node:path";
 import { readPinout } from "../pinout.js";
 import { readBoardFacts } from "./dfm.js";
 import { buildBomFromSchematic, readBom, type BomReport } from "./bom.js";
-import { findLatestKicadBuild, planEcadWorkspace } from "./tsci.js";
+import { findLatestKicadBuild, planEcadWorkspace } from "./workspace.js";
 import { resolveProjectLayout } from "../project-layout.js";
 
 export interface BriefFacts {

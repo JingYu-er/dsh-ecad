@@ -12,105 +12,44 @@ import {
   runAutoBuild,
   writeAutoState,
 } from "../lib/engine/ecad/autobuild.js";
-import {
-  ecadRuntimeDir,
-  ensureEcadRuntime,
-  linkRuntimeIntoProject,
-  readRuntimeMeta,
-  runtimeInstallMode,
-  runtimeReady,
-} from "../lib/engine/ecad/runtime.js";
 
 function tempRoot(prefix) {
   const dir = mkdtempSync(join(tmpdir(), prefix));
   return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-function fakeRuntime(root) {
-  // 只造出「就绪」所需的两个文件：判断只认 node_modules/tscircuit/cli.mjs。
-  mkdirSync(join(root, "node_modules", "tscircuit"), { recursive: true });
-  writeFileSync(join(root, "node_modules", "tscircuit", "cli.mjs"), "// stub\n");
-  writeFileSync(join(root, "package.json"), "{}\n");
-}
-
+// S290：工作区是 hardware/{schematic,kicad,libs,out}，不再有 circuit/。
 function fakeWorkspace(root) {
   const workspace = {
     projectDir: join(root, "proj"),
     root: join(root, "proj", "hardware"),
-    circuitDir: join(root, "proj", "hardware", "circuit"),
+    schematicDir: join(root, "proj", "hardware", "schematic"),
     kicadDir: join(root, "proj", "hardware", "kicad"),
     libsDir: join(root, "proj", "hardware", "libs"),
     outDir: join(root, "proj", "hardware", "out"),
     initialized: true,
   };
-  mkdirSync(workspace.circuitDir, { recursive: true });
+  mkdirSync(workspace.schematicDir, { recursive: true });
   mkdirSync(workspace.kicadDir, { recursive: true });
   mkdirSync(workspace.libsDir, { recursive: true });
   return workspace;
 }
 
-test("运行时目录：环境变量优先，其次用户主目录", () => {
-  assert.equal(ecadRuntimeDir({ DSH_ECAD_ECAD_RUNTIME: "D:/rt" }), "D:/rt");
-  assert.equal(ecadRuntimeDir({ DSH_ECAD_HOME: "D:/home" }), join("D:/home", "ecad-runtime"));
-  assert.equal(ecadRuntimeDir({ USERPROFILE: "C:/Users/x" }), join("C:/Users/x", ".dsh-ecad", "ecad-runtime"));
-  const fallback = ecadRuntimeDir({ USERPROFILE: "C:/Users/x" });
-  assert.match(fallback, /ecad-runtime$/u);
-});
-
-test("运行时就绪判定与元数据回写", async () => {
-  const { dir, cleanup } = tempRoot("dsh-rt-");
-  try {
-    assert.equal(runtimeReady(dir), false);
-    const asked = await ensureEcadRuntime({ subprocess: {}, dir, mode: "ask" });
-    assert.equal(asked.ok, false);
-    assert.match(asked.error, /npm(\.cmd)? install/u);
-    fakeRuntime(dir);
-    assert.equal(runtimeReady(dir), true);
-    assert.equal(readRuntimeMeta(dir), null);
-  } finally {
-    cleanup();
-  }
-});
-
-test("依赖联接：只在工程里造出指向共享运行时的 node_modules", () => {
-  const { dir, cleanup } = tempRoot("dsh-link-");
-  try {
-    const runtime = join(dir, "runtime");
-    fakeRuntime(runtime);
-    const circuitDir = join(dir, "proj", "hardware", "circuit");
-    mkdirSync(circuitDir, { recursive: true });
-    writeFileSync(join(circuitDir, "package.json"), "{}\n");
-    const first = linkRuntimeIntoProject(circuitDir, runtime);
-    assert.equal(first.ok, true);
-    assert.equal(first.kind, "created");
-    // 联接指向运行时的 node_modules，所以判定要落在工程目录上（它有 node_modules/tscircuit）。
-    assert.equal(runtimeReady(circuitDir), true);
-    const second = linkRuntimeIntoProject(circuitDir, runtime);
-    assert.equal(second.kind, "exists");
-  } finally {
-    cleanup();
-  }
-});
-
-test("安装模式：环境变量解析为 auto / ask / off", () => {
-  assert.equal(runtimeInstallMode({ DSH_ECAD_ECAD_AUTO_INSTALL: "auto" }), "auto");
-  assert.equal(runtimeInstallMode({ DSH_ECAD_ECAD_AUTO_INSTALL: "off" }), "off");
-  assert.equal(runtimeInstallMode({}), "ask");
-});
-
 test("脏判定：没有产物算脏，源码更新算脏，产物更新算干净", () => {
   const { dir, cleanup } = tempRoot("dsh-dirty-");
   try {
     const workspace = fakeWorkspace(dir);
-    assert.equal(circuitDirty(workspace).dirty, false);
-    writeFileSync(join(workspace.circuitDir, "board.circuit.tsx"), "export default 1\n");
+    const empty = circuitDirty(workspace);
+    assert.equal(empty.dirty, false);
+    assert.equal(empty.reason, "没有电路源码");
+    writeFileSync(join(workspace.schematicDir, "board.kicad_sch"), "(kicad_sch)\n");
     const first = circuitDirty(workspace);
     assert.equal(first.dirty, true);
     assert.equal(first.reason, "还没有可用产物");
     writeFileSync(join(workspace.kicadDir, "board.kicad_pcb"), "(kicad_pcb)\n");
     assert.equal(circuitDirty(workspace).dirty, false);
     const later = new Date(Date.now() + 5_000);
-    utimesSync(join(workspace.circuitDir, "board.circuit.tsx"), later, later);
+    utimesSync(join(workspace.schematicDir, "board.kicad_sch"), later, later);
     const again = circuitDirty(workspace);
     assert.equal(again.dirty, true);
     assert.equal(again.reason, "源码比产物新");
@@ -123,8 +62,7 @@ test("脏判定：手写模型放在 hardware/schematic 也算电路源码（S28
   const { dir, cleanup } = tempRoot("dsh-dirty-source-");
   try {
     const workspace = fakeWorkspace(dir);
-    mkdirSync(join(workspace.root, "schematic"), { recursive: true });
-    writeFileSync(join(workspace.root, "schematic", "source.project.json"), "{}\n");
+    writeFileSync(join(workspace.schematicDir, "source.project.json"), "{}\n");
     const report = circuitDirty(workspace);
     assert.equal(report.dirty, true);
     assert.equal(report.reason, "还没有可用产物");
@@ -156,19 +94,26 @@ test("自动构建：通过后挂待导出标记，导出动作清掉（S137）"
   rmSync(dir, { recursive: true, force: true });
 });
 
-test("状态文件读写往返；缺依赖时不跑构建", async () => {
+test("状态文件读写往返；没有原理图时如实报错并记下失败", async () => {
   const { dir, cleanup } = tempRoot("dsh-state-");
   try {
     const workspace = fakeWorkspace(dir);
-    writeFileSync(join(workspace.circuitDir, "board.circuit.tsx"), "export default 1\n");
+    // 只放一个 .kicad_sym（算电路源码、但既不是 .kicad_sch 也不是手写模型）：
+    // 触发一次自动构建，同时保证设计流水线停在「找不到原理图」而不是去起子进程。
+    writeFileSync(join(workspace.libsDir, "symbols.kicad_sym"), "(kicad_symbol_lib)\n");
     assert.equal(readAutoState(workspace.projectDir), null);
     writeAutoState(workspace.projectDir, { lastAttemptAt: 42, lastOk: true, lastError: "", lastDurationMs: 7, lastTurn: "s1:1" });
     const state = readAutoState(workspace.projectDir);
     assert.equal(state?.lastAttemptAt, 42);
     assert.equal(state?.lastOk, true);
+    // S290：没有「运行时还没装」这种前置条件了，缺的只有原理图本身。
     const result = await runAutoBuild({ subprocess: {}, toolchain: { bun: "bun" }, workspace, turn: "s2:1" });
-    assert.equal(result.ran, false);
-    assert.match(result.reason, /依赖还没装/u);
+    assert.equal(result.ran, true);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /找不到原理图/u);
+    const after = readAutoState(workspace.projectDir);
+    assert.equal(after?.lastOk, false);
+    assert.match(after?.lastError ?? "", /找不到原理图/u);
   } finally {
     cleanup();
   }

@@ -12,14 +12,14 @@ import type { DshContext, JsonSchema, ToolDefinition, ToolExec } from "../types.
 import { runCapture } from "../engine/subprocess-runner.js";
 import { locateEcadToolchain } from "../engine/ecad/toolchain.js";
 import { connectPcbIpc } from "../engine/ecad/pcb/ipc.js";
-import { findLatestKicadBuild, planEcadWorkspace } from "../engine/ecad/tsci.js";
+import { findLatestKicadBuild, planEcadWorkspace } from "../engine/ecad/workspace.js";
 import { readCircuitNetlist } from "../engine/ecad/pcb/netlist.js";
 import { exportSchematicNetlist } from "../engine/ecad/pcb/netlist-board.js";
 import { decapGate, NO_SOURCE_ERROR, planFromSources, toPlacementPlan, type PlaceBoardBox } from "../engine/ecad/pcb/place-source.js";
 import { countCopperLayers, ensureDesignRules } from "../engine/ecad/pcb/rules.js";
 import { buildApplyScript, parseApplyOutput } from "../engine/ecad/pcb/apply.js";
 import { defaultSchematicFile } from "../engine/ecad/pcb/layout-check.js";
-import { analyzePower } from "../engine/ecad/pcb/power-spec.js";
+
 import { planDecapMoves } from "../engine/ecad/pcb/decap-place.js";
 import { appendGroundZone, DEFAULT_POWER_NETS } from "../engine/ecad/pcb/route.js";
 import { buildGeometryScript, parseGeometry } from "../engine/ecad/pcb/geometry.js";
@@ -233,7 +233,7 @@ export function registerPcbTools(ctx: DshContext): void {
   const tool: ToolDefinition = {
     name: PCB_PLACE_TOOL,
     description:
-      "按网表算落位，再调 KiCad 自带 python 把元件搬进 .kicad_pcb：有 circuit.json 走旧路，没有就从 .kicad_sch 导网表再用 planBoard 落位；默认清掉旧走线（重新放置后它们已失效）。只放置，不布线、不铺铜。",
+      "按原理图网表算落位，再调 KiCad 自带 python 把元件搬进 .kicad_pcb：默认从 .kicad_sch 导网表（标准源）；circuit.json 只在没有网表且显式传 legacyCircuit=true 时作为旧路读取。默认清掉旧走线（重新放置后它们已失效）。只放置，不布线、不铺铜。",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -246,6 +246,7 @@ export function registerPcbTools(ctx: DshContext): void {
           description: "放置后把去耦电容拉到它服务的电源脚旁边（默认 true；需要原理图才能认出电源输入脚）。",
         },
         schematicFile: { type: "string", description: "指定 .kicad_sch；缺省在板子旁边与 hardware/schematic 里找。" },
+        legacyCircuit: { type: "boolean", description: "允许退回 circuit.json（旧路）：只有找不到原理图网表时才生效，默认 false。" },
       },
       required: [],
     },
@@ -267,7 +268,7 @@ export function registerPcbTools(ctx: DshContext): void {
     timeoutMs: 120_000,
     isConcurrencySafe: () => true,
     execute: async (
-      args: { projectDir?: string; boardFile?: string; keepTracks?: boolean; refineDecaps?: boolean; schematicFile?: string },
+      args: { projectDir?: string; boardFile?: string; keepTracks?: boolean; refineDecaps?: boolean; schematicFile?: string; legacyCircuit?: boolean },
       exec: ToolExec,
     ) => {
       const empty = { ok: false, error: "", boardFile: "", moved: 0, missing: [] as string[], removedTracks: 0, parts: 0, boardWidth: 0, boardHeight: 0, notes: [] as string[] };
@@ -288,8 +289,7 @@ export function registerPcbTools(ctx: DshContext): void {
       // 事实源二选一：有 circuit.json 走旧路；否则从原理图导网表，用同一套 planBoard 落位。
       const placeSchematic = locatePlaceSchematic(resolved.projectDir, workspace.root, args.schematicFile);
       let netlistText = "";
-      if (circuitFile === "") {
-        if (placeSchematic === "") return { ...empty, error: NO_SOURCE_ERROR };
+      if (placeSchematic !== "") {
         const netFile = join(tmpdir(), "dsh-ecad-place-" + String(Date.now()) + ".net");
         const exported = await exportSchematicNetlist({
           subprocess: ctx.subprocess,
@@ -302,8 +302,11 @@ export function registerPcbTools(ctx: DshContext): void {
         if (!exported.ok) return { ...empty, boardFile, error: "导网表失败：" + exported.error };
         netlistText = existsSync(netFile) ? readFileSync(netFile, "utf8") : "";
       }
+      // 优先级：原理图网表是标准源；只有网表为空、且调用方显式承认这是旧工程（legacyCircuit）时，才退回 circuit.json。
+      const useLegacyCircuit = netlistText === "" && args.legacyCircuit === true && circuitFile !== "";
+      if (netlistText === "" && !useLegacyCircuit) return { ...empty, boardFile, error: NO_SOURCE_ERROR };
       const planned = planFromSources({
-        circuitJsonText: circuitFile === "" ? "" : readFileSync(circuitFile, "utf8"),
+        circuitJsonText: useLegacyCircuit ? readFileSync(circuitFile, "utf8") : "",
         netlistText,
         board: boardBox,
       });
@@ -332,6 +335,10 @@ export function registerPcbTools(ctx: DshContext): void {
       if (!parsed.ok) return { ...empty, boardFile, error: "没读到放置结果：脚本没有写出结果文件（板子可能已被锁定或路径不可写）" };
 
       const notes = [...planned.notes];
+      // 把这次实际用的源写进 notes：事后能判断落位依据是网表还是旧 circuit.json。
+      notes.push(useLegacyCircuit
+        ? "落位来源：circuit.json（没有原理图网表，且显式传了 legacyCircuit）"
+        : "落位来源：原理图网表 " + basename(placeSchematic));
 
       // 板子落下来之后焊盘坐标才知道：把去耦电容拉到它服务的电源脚旁边。
       // 挪一次会改变几何，可能空出更好的位置，所以最多重排四轮、直到没有可挪的。
@@ -445,7 +452,7 @@ export function registerPcbTools(ctx: DshContext): void {
     },
     timeoutMs: 180_000,
     isConcurrencySafe: () => false,
-    execute: async (args: { projectDir?: string; boardFile?: string; keepTracks?: boolean; nets?: string[]; apply?: boolean; singleLayer?: boolean; optimize?: boolean }, exec: ToolExec) => {
+    execute: async (args: { projectDir?: string; boardFile?: string; keepTracks?: boolean; nets?: string[]; apply?: boolean; optimize?: boolean }, exec: ToolExec) => {
       const empty = { ok: false, error: "", boardFile: "", tracks: 0, vias: 0, nets: [] as { net: string; pads: number; segments: number }[], plane: "", notes: [] as string[] };
       const resolved = await resolveProjectDir(ctx, args.projectDir, exec);
       if (resolved.projectDir === "") return { ...empty, error: "projectDir 不能为空：从工具栏「工程」下拉里选一个，或先打开调试会话" };
@@ -476,7 +483,8 @@ export function registerPcbTools(ctx: DshContext): void {
         resolutionMm: 0.25,
         onlyPower: wanted.length === 0,
         maxPadsPerNet: 24,
-        singleLayer: args.singleLayer === true,
+        // 单层模式一直是死参数（schema 从未暴露），这里显式关掉，行为与之前一致。
+        singleLayer: false,
       });
       if (!plan.ok) return { ...empty, boardFile, error: plan.error };
       const keep = wanted.length === 0 ? plan.segments : plan.segments.filter((segment) => wanted.includes(segment.net));
@@ -532,7 +540,7 @@ export function registerPcbTools(ctx: DshContext): void {
   const autorouteTool: ToolDefinition = {
     name: PCB_AUTOROUTE_TOOL,
     description:
-      "用 KiCadRoutingTools（Rust 网格布线器）给已放置的板布线：铺平面、QFN/BGA 扇出、差分与等长、逐网布线，并回报未连接数。默认只出计划不写板。",
+      "用 KiCadRoutingTools（Rust 网格布线器）给已放置的板布线：铺平面、QFN/BGA 扇出、差分与等长、逐网布线，并回报未连接数。这是真调外部引擎：本机没装 KRT 时直接失败并报缺什么，不会退化成简化布线；要不依赖引擎的兜底请用 ecad_pcb_route。默认只出计划不写板。",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -1525,56 +1533,10 @@ export function registerPcbTools(ctx: DshContext): void {
       inputV: { type: "number" },
       efficiency: { type: "number" },
       unfilled: { type: "number" },
-      thin: {
-        type: "array",
-        description: "细于所需宽度的电源走线段（只算没有整块铺铜的网络）。",
-        items: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            net: { type: "string" },
-            layer: { type: "string" },
-            widthMm: { type: "number" },
-            requiredMm: { type: "number" },
-            lengthMm: { type: "number" },
-          },
-          required: ["net", "layer", "widthMm", "requiredMm", "lengthMm"],
-        },
-      },
-      vias: {
-        type: "array",
-        description: "每个电源网络的过孔数与按电流算出的最少需求。",
-        items: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            net: { type: "string" },
-            currentA: { type: "number" },
-            vias: { type: "number" },
-            needed: { type: "number" },
-            perViaA: { type: "number" },
-            ok: { type: "boolean" },
-          },
-          required: ["net", "currentA", "vias", "needed", "perViaA", "ok"],
-        },
-      },
-      powerFindings: {
-        type: "array",
-        items: {
-          type: "object",
-          additionalProperties: false,
-          properties: {
-            id: { type: "string" },
-            severity: { type: "string", enum: ["warning", "info"] },
-            message: { type: "string" },
-            fix: { type: "string" },
-          },
-          required: ["id", "severity", "message", "fix"],
-        },
-      },
+
       notes: { type: "array", items: { type: "string" } },
     },
-    required: ["ok", "error", "boardFile", "rails", "totalA", "totalW", "estimatedA", "estimatedW", "inputA", "inputV", "efficiency", "unfilled", "thin", "vias", "powerFindings", "notes"],
+    required: ["ok", "error", "boardFile", "rails", "totalA", "totalW", "estimatedA", "estimatedW", "inputA", "inputV", "efficiency", "unfilled", "notes"],
   };
 
   const powerTool: ToolDefinition = {
@@ -1626,17 +1588,6 @@ export function registerPcbTools(ctx: DshContext): void {
         }
         lines.push("预算合计：" + String(result.totalA) + " A / " + String(result.totalW) + " W" + (result.estimatedA > 0 ? "；另有估算 " + String(result.estimatedA) + " A / " + String(result.estimatedW) + " W 不计入" : ""));
         if (result.inputA > 0) lines.push("输入：" + String(result.inputV) + " V 下约 " + String(result.inputA) + " A");
-        const coarseThin = (result as { thin?: { net: string; widthMm: number; requiredMm: number }[] }).thin ?? [];
-        const coarseVias = (result as { vias?: { net: string; vias: number; needed: number; perViaA: number; ok: boolean }[] }).vias ?? [];
-        const coarseFindings = (result as { powerFindings?: { message: string; fix: string }[] }).powerFindings ?? [];
-        if (coarseThin.length > 0) {
-          const worst = coarseThin.reduce((pick, item) => (item.widthMm < pick.widthMm ? item : pick), coarseThin[0] as { net: string; widthMm: number; requiredMm: number });
-          lines.push("细段：" + String(coarseThin.length) + " 段不足（最窄 " + worst.net + " " + String(worst.widthMm) + " mm / 需 " + String(worst.requiredMm) + " mm）");
-        }
-        for (const via of coarseVias) {
-          if (!via.ok) lines.push("过孔不足：" + via.net + " 有 " + String(via.vias) + " 个，按每孔 " + String(via.perViaA) + " A 至少要 " + String(via.needed) + " 个");
-        }
-        for (const finding of coarseFindings) lines.push("· " + finding.message + " 修法：" + finding.fix);
         for (const note of result.notes) lines.push("说明：" + note);
         return [{ type: "text", text: lines.join("\n") }];
       },
@@ -1644,7 +1595,7 @@ export function registerPcbTools(ctx: DshContext): void {
     timeoutMs: 30_000,
     isConcurrencySafe: () => true,
     execute: async (args: { projectDir?: string; boardFile?: string; currents?: { net: string; currentA: number }[]; voltages?: { net: string; voltageV: number }[]; inputV?: number; efficiency?: number }, exec: ToolExec) => {
-      const empty = { ok: false, error: "", boardFile: "", rails: [] as Array<Record<string, unknown>>, totalA: 0, totalW: 0, estimatedA: 0, estimatedW: 0, inputA: 0, inputV: 0, efficiency: 0, unfilled: 0, thin: [] as Array<Record<string, unknown>>, vias: [] as Array<Record<string, unknown>>, powerFindings: [] as Array<Record<string, unknown>>, notes: [] as string[] };
+      const empty = { ok: false, error: "", boardFile: "", rails: [] as Array<Record<string, unknown>>, totalA: 0, totalW: 0, estimatedA: 0, estimatedW: 0, inputA: 0, inputV: 0, efficiency: 0, unfilled: 0, notes: [] as string[] };
       const resolved = await resolveProjectDir(ctx, args.projectDir, exec);
       if (resolved.projectDir === "") return { ...empty, error: "projectDir 不能为空：从工具栏「工程」下拉里选一个，或先打开调试会话" };
       let boardFile = "";
@@ -1681,7 +1632,7 @@ export function registerPcbTools(ctx: DshContext): void {
         efficiency: args.efficiency,
       });
       if (!budget.ok) return { ...empty, boardFile, error: budget.error };
-      const coarse = analyzePower(readFileSync(boardFile, "utf8"), { currents: args.currents ?? [] });
+      // 预算口径只有 power.ts 一份；原先这里再跑一遍粗算属重复实现，已删除。
       return {
         ok: true,
         error: "",
@@ -1695,23 +1646,7 @@ export function registerPcbTools(ctx: DshContext): void {
         inputV: budget.inputV,
         efficiency: budget.efficiency,
         unfilled: budget.unfilled,
-        thin: coarse.thin.map((item) => ({
-          net: item.net,
-          layer: item.layer,
-          widthMm: item.widthMm,
-          requiredMm: item.requiredMm,
-          lengthMm: item.lengthMm,
-        })),
-        vias: coarse.vias.map((item) => ({
-          net: item.net,
-          currentA: item.currentA,
-          vias: item.vias,
-          needed: item.needed,
-          perViaA: item.perViaA,
-          ok: item.ok,
-        })),
-        powerFindings: coarse.findings.map((finding) => ({ ...finding })),
-        notes: [...budget.notes, ...coarse.notes],
+        notes: budget.notes,
       };
     },
   };

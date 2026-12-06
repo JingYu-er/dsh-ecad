@@ -86,11 +86,12 @@ interface WireSnap {
 }
 
 /**
- * 把点吸附到最近的导线端点或线身；超出容差返回 null。
+ * 把点吸附到最近的导线端点；超出容差返回 null。
  *
- * 必须把命中的导线一起带回去：标号常常压在线身中间（KiCad 允许），
- * 只返回投影坐标会造出一个既不等于端点、也没和端点合并的新节点，
- * 那张图就会「看起来连着、算起来断着」。
+ * 只看端点，不看线身：KiCad 里引脚必须落在导线端点上才算连通，
+ * 导线从引脚旁边/身上穿过去不算（实测 U1.VSSA 落在 VSS 引出线的中段，
+ * kicad-cli 判它悬空，而按线身投影会把它并进 GND —— 对账就凭空多出端点）。
+ * 标号压线中段的场景走 attach 的线身分支，不要用这个函数。
  */
 function snapToWire(wires: readonly { a: SchPoint; b: SchPoint }[], point: SchPoint): WireSnap | null {
   let best: SchPoint | null = null;
@@ -104,18 +105,6 @@ function snapToWire(wires: readonly { a: SchPoint; b: SchPoint }[], point: SchPo
         best = end;
         bestWire = wire;
       }
-    }
-    const dx = wire.b.x - wire.a.x;
-    const dy = wire.b.y - wire.a.y;
-    const lengthSquared = dx * dx + dy * dy;
-    if (lengthSquared === 0) continue;
-    const t = Math.max(0, Math.min(1, ((point.x - wire.a.x) * dx + (point.y - wire.a.y) * dy) / lengthSquared));
-    const projection = { x: wire.a.x + t * dx, y: wire.a.y + t * dy };
-    const d = distance(projection, point);
-    if (d < bestDistance) {
-      bestDistance = d;
-      best = projection;
-      bestWire = wire;
     }
   }
   return best === null || bestWire === null ? null : { point: best, wire: bestWire };
@@ -146,7 +135,7 @@ export function buildSheetNets(sheet: SchFile): SheetNetResult {
     dsu.union(node(wire.a.x, wire.a.y), node(wire.b.x, wire.b.y));
   }
 
-  const attach = (point: SchPoint): string => {
+  const attach = (point: SchPoint, allowBody = true): string => {
     // 一、端点：解析出来的坐标可能只差一点点，用容差吸附到最近的端点。
     let nearest: SchPoint | null = null;
     let nearestDistance = SNAP_MM;
@@ -163,8 +152,11 @@ export function buildSheetNets(sheet: SchFile): SheetNetResult {
     // 二、线身：KiCad 允许标号压在线中间，但只有真正落在这条线上才算连通。
     // 容差必须极小，否则「从旁边擦过」的导线会把两个互不相干的网络焊在一起
     // （实测 0.35 mm 就能把 VCC/GND 连成同一个网，而 kicad-cli 认为它们是分开的）。
+    // 引脚不许走这条分支（allowBody=false）：引脚在线身中段不等于连通，见 snapToWire 注释；
+    // 除非那个点上有结点（junction）——有结点就是 KiCad 明确判定的三通/四通。
+    const atJunction = sheet.junctions.some((junction) => distance(junction, point) <= SNAP_MM);
     const onWireMm = 0.01;
-    for (const wire of sheet.wires) {
+    for (const wire of allowBody || atJunction ? sheet.wires : []) {
       const dx = wire.b.x - wire.a.x;
       const dy = wire.b.y - wire.a.y;
       const lengthSquared = dx * dx + dy * dy;
@@ -210,7 +202,7 @@ export function buildSheetNets(sheet: SchFile): SheetNetResult {
       pinRecords.push({
         key: `${symbol.ref}:${pin.number}`,
         ref: symbol.ref,
-        node: attach({ x: pin.x, y: pin.y }),
+        node: attach({ x: pin.x, y: pin.y }, false),
         pin: { number: pin.number, name: pin.name, kind: pin.kind },
         marker: pointKey(pin.x, pin.y),
       });

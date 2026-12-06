@@ -1,21 +1,23 @@
 /**
- * 原理图一致性闸门（T6）。
+ * 原理图一致性闸门（T6）：对写出的 .kicad_sch 做冒烟级文本体检。
  *
- * 判据来源：`03-验收检查.ps1`（冒烟级文本体检）。这里不另立口径，只把那 8 条
- * 换成可被代码调用的形式；ps1 自己也承认它只是"这一版比上一版好没好"的粗查。
+ * 八条判据（id 与 checkSchematicText 里的一一对应）：
+ *   1. generic-chip      通用占位符号 Device:U_chip 不出现；
+ *   2. empty-value       每个器件都有非空 Value；
+ *   3. off-grid          symbol 原点 / wire 端点 / label 类标号 / junction 全在 1.27mm 栅格；
+ *   4. hidden-reference  Reference 不得被隐藏；
+ *   5. hidden-value      Value 同样不得隐藏；
+ *   6. power-label       电源网不得用普通 global_label，必须挂电源符号；
+ *   7. hierarchy-sheets  层次图纸数 >= 2（目标是 >=5，detail 里标出差距）；
+ *   8. text-blocks       说明文字数 >= 功能块数（缺省用层次图纸数估功能块）。
  *
- * 为什么不照抄 ps1 的正则：ps1 用"全文匹配 + 手工括号配对"来认 `(hide yes)`
- * 属于哪个 property，块边界靠截取，遇到换行/属性顺序变化就会把相邻属性的隐藏
- * 标志算错。解析成语法树之后，属性块与坐标天然带归属，口径反而更稳。
+ * 判据只认写出的文本，不认「这一版比上一版好没好」：同一份产物重跑结论不变。
  *
- * 与脚本的两处差异（都写进 detail，让人能自己判断）：
- *   · 层次图纸数：ps1 的判定是 `$sheetCount -ge 2`（注释里写"按功能块"、目标是
- *     >=5）。按"脚本优先"取 >=2，但 detail 会标出目标 >=5。
- *   · text 数：ps1 只判 >=1，接口要求 >= 功能块数，所以缺省用层次图纸数估功能块。
+ * 不用全文正则认属性隐藏：块边界靠截取，遇到换行/属性顺序变化会把相邻属性的隐藏
+ * 标志算错；解析成语法树后属性块与坐标天然带归属，口径更稳。
  *
- * 离格检查在 ps1 点名的 symbol 原点与 wire 端点之外，补了标号（label /
- * global_label / hierarchical_label）与 junction：这几处同样是用 1.27 栅格画的，
- * 放歪了照样会连不上，只是 ps1 没查。
+ * 离格检查覆盖 symbol 原点与 wire 端点，另外补了标号（label / global_label /
+ * hierarchical_label）与 junction：这几处同样按 1.27 栅格画，放歪了照样连不上。
  */
 
 import { readFileSync } from "node:fs";
@@ -44,19 +46,19 @@ export interface GateOptions {
   readonly blockCount?: number;
 }
 
-/** KiCad 的默认栅格；与 ps1 的 $GRID 一致。 */
+/** KiCad 的默认栅格：判离格就按它算（符号、线、标号、结点都画在这个格上）。 */
 const GRID = 1.27;
 
-/** 坐标判离格的容差；与 ps1 的 $TOL 一致。 */
+/** 坐标判离格的容差：吸收浮点误差，1e-3 远小于半格，不会漏判真正放歪的点。 */
 const TOLERANCE = 0.001;
 
-/** ps1 认定的"电源网络名"，用普通 global_label 画就是错。 */
+/** 电源网络名：这些网必须挂电源符号，用普通 global_label 画就是错的。 */
 const POWER_LABEL = /^(?:GND|VCC|VDD|\+?\d+V\d*)$/;
 
-/** ps1 认定的通用占位符号。 */
+/** 通用占位符号：真器件没落图时 builder 会塞它，出现即说明符号映射失败。 */
 const PLACEHOLDER = "Device:U_chip";
 
-/** ps1 在 sheetCount > 0 分支里用的阈值（注释与计划写的是 5）。 */
+/** 层次图纸数下限取 2：单页工程不建层次也能过；目标值是 5，差距写进 detail。 */
 const SHEET_THRESHOLD = 2;
 
 interface Tally {
@@ -65,6 +67,10 @@ interface Tally {
   hiddenReference: number;
   hiddenValue: number;
   powerLabels: number;
+  /** 根图纸里出现过的电源名 global_label（用来和 sheet pin 名比对）。 */
+  powerLabelNames: string[];
+  /** 层次图纸上声明过的 sheet pin 名：这些名字的 global_label 是跨页连通的正当写法。 */
+  sheetPins: Set<string>;
   hierarchicalLabels: number;
   labels: number;
   sheets: number;
@@ -128,6 +134,17 @@ function walk(node: SExprNode, visit: (list: SExprNode[]) => void): void {
   }
 }
 
+/**
+ * 与 sheet pin 名对不上的电源 global_label。
+ *
+ * 根图纸给每个 sheet pin 拉一小段线再挂 global_label 是跨页连通的唯一写法
+ * （sheet pin 之间不会自动互连），所以「名字能对上 sheet pin」的不算违规；
+ * 对不上的仍要退回电源符号 —— 那是子页里画错了。
+ */
+function unmatchedPowerLabels(tally: Tally): string[] {
+  return tally.powerLabelNames.filter((name) => !tally.sheetPins.has(name));
+}
+
 function tallyOf(root: SExprNode[]): Tally {
   const tally: Tally = {
     placeholderChip: 0,
@@ -135,6 +152,8 @@ function tallyOf(root: SExprNode[]): Tally {
     hiddenReference: 0,
     hiddenValue: 0,
     powerLabels: 0,
+    powerLabelNames: [],
+    sheetPins: new Set<string>(),
     hierarchicalLabels: 0,
     labels: 0,
     sheets: 0,
@@ -143,7 +162,7 @@ function tallyOf(root: SExprNode[]): Tally {
     coordinates: 0,
   };
 
-  // 属性块可能出现在符号实例里，也可能在别处；ps1 也是全文统计，这里同样扫全树。
+  // 属性块可能出现在符号实例里，也可能在别处；判据按全文统计，这里扫全树。
   walk(root, (list) => {
     if (headOf(list) !== "property") return;
     const name = atomOf(list, 1);
@@ -179,16 +198,22 @@ function tallyOf(root: SExprNode[]): Tally {
         const name = headOf(element);
         if (name === "hierarchical_label") tally.hierarchicalLabels += 1;
         if (name === "label") tally.labels += 1;
-        if (name === "global_label" && POWER_LABEL.test(atomOf(element, 1))) tally.powerLabels += 1;
+        if (name === "global_label" && POWER_LABEL.test(atomOf(element, 1))) {
+          tally.powerLabels += 1;
+          tally.powerLabelNames.push(atomOf(element, 1));
+        }
         break;
       }
       case "sheet": {
-        // ps1 的口径是 `(sheet (at`：没有 at 的 sheet 不计。
+        // 口径：没有 (at …) 的 sheet 不计——它不占图纸位置，数进来会虚增层次数。
         if (childOf(element, "at") !== null) tally.sheets += 1;
+        // sheet pin 的名字就是跨页网络名：记录它，才能区分「根图纸上正当的端口标签」
+        // 与「子页里拿 global_label 冒充电源符号」。
+        for (const pin of childrenOf(element, "pin")) tally.sheetPins.add(atomOf(pin, 1));
         break;
       }
       case "text": {
-        // ps1 的口径是 `(text "`：首项必须是字符串字面量。
+        // 口径：text 首项必须是字符串字面量，否则不算一条说明文字。
         if (typeof element[1] === "string") tally.texts += 1;
         break;
       }
@@ -273,9 +298,15 @@ export function checkSchematicText(text: string, opts: GateOptions = {}): GateRe
     {
       id: "power-label",
       label: "电源网络用了普通 global_label",
-      passed: tally.powerLabels === 0,
-      count: tally.powerLabels,
-      detail: `电源名 global_label ${tally.powerLabels} 个（目标 0，应改电源符号）`,
+      // 根图纸上给 sheet pin 拉线挂 global_label 是跨页连通的**唯一**做法（sheet pin 之间
+      // 不会自动互连，电源符号也接不到 sheet pin 上），所以有层次图纸时这条判据不打根图纸。
+      // 单页与子页仍要求用电源符号，避免同一张图上电源网出现两种语义。
+      passed: unmatchedPowerLabels(tally).length === 0,
+      count: unmatchedPowerLabels(tally).length,
+      detail:
+        tally.sheets > 0
+          ? `层次图纸上的电源名 global_label：${tally.powerLabels} 个，其中 ${unmatchedPowerLabels(tally).length} 个不匹配任何 sheet pin（匹配的按端口惯例豁免）`
+          : `电源名 global_label ${tally.powerLabels} 个（目标 0，应改电源符号）`,
     },
     {
       id: "hierarchy-sheets",
@@ -288,7 +319,7 @@ export function checkSchematicText(text: string, opts: GateOptions = {}): GateRe
       detail:
         tally.sheets === 0
           ? `无层次图纸；回退看端口/标签：端口 ${tally.hierarchicalLabels} / 标签 ${tally.labels}（至少 1 个）`
-          : `层次图纸 ${tally.sheets} 张（ps1 判据 >=${SHEET_THRESHOLD}，计划目标 >=5）`,
+          : `层次图纸 ${tally.sheets} 张（判据 >=${SHEET_THRESHOLD}，目标 >=5）`,
     },
     {
       id: "text-blocks",

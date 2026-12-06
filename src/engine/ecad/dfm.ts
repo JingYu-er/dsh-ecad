@@ -9,7 +9,8 @@
  * 这样 `kicad-cli pcb drc` 报的就是「按嘉立创工艺能不能做」，而不是 KiCad 的默认约束。
  */
 
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
+import { pickProjectFile } from "./pcb-file.js";
 import { basename, join } from "node:path";
 import { estimateFabCost } from "./pcb/fab-tier.js";
 
@@ -97,8 +98,8 @@ export interface DruWriteResult {
  */
 export function writeDru(kicadDir: string, rules: FabRules = JLC_STANDARD): DruWriteResult {
   if (!existsSync(kicadDir)) return { ok: false, error: `目录不存在：${kicadDir}`, file: "" };
-  const project = readdirSync(kicadDir).find((name) => name.endsWith(".kicad_pro"));
-  if (project === undefined) return { ok: false, error: `没有 .kicad_pro：${kicadDir}`, file: "" };
+  const project = pickProjectFile(kicadDir);
+  if (project === "") return { ok: false, error: `没有 .kicad_pro：${kicadDir}`, file: "" };
   const stem = basename(project, ".kicad_pro");
   const file = join(kicadDir, `${stem}.kicad_dru`);
   try {

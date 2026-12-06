@@ -12,7 +12,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname } from "node:path";
 
 import { resolveProjectLayout } from "../project-layout.js";
-import { findLatestKicadBuild, planEcadWorkspace } from "./tsci.js";
+import { findLatestKicadBuild, planEcadWorkspace } from "./workspace.js";
 import { readSchematic } from "../schematic/model.js";
 import { crossCheckPcb, readPcb, type PcbCheckReport } from "../schematic/pcb.js";
 import { buildSheetNets } from "../schematic/nets.js";

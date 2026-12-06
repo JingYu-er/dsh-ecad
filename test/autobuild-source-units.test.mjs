@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 /**
- * 回合末自动构建的入口守卫（S259）。
+ * 回合末自动构建的入口守卫（S259 / S290）。
  *
- * 为什么读编译产物而不是源码：源码里两个条件摆在哪行都会被格式化与转译，
- * 真正决定 Node 行为的是 lib 里的字节；这条守卫要守的是「走网表建板时不再
- * 要求 tscircuit 运行时」这个行为约定，而不是某段文本的排版。
+ * 为什么读编译产物而不是源码：源码里条件摆在哪行都会被格式化与转译，
+ * 真正决定 Node 行为的是 lib 里的字节。S290 起 tscircuit 整条移除，这条守卫
+ * 守的变成「自动构建直接走设计流水线，不再判来源、不再探依赖」。
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -28,16 +28,20 @@ const check = (name, fn) => {
   }
 };
 
-check("自动构建先问来源，再问依赖", () => {
-  const sourceAt = text.indexOf("choosePcbSource(");
-  assert.ok(sourceAt >= 0, "autobuild 必须通过 choosePcbSource 判定来源");
-  const cliAt = text.indexOf("cli.mjs");
-  assert.ok(cliAt >= 0, "依赖探测应仍在（旧路需要它）");
-  assert.ok(sourceAt < cliAt, "来源判定必须写在依赖探测之前，否则网表模式仍会被拦下");
+check("自动构建直接走设计流水线，不再问来源", () => {
+  assert.ok(text.includes("runEcadDesign("), "建板只剩一条路：直接跑设计流水线");
+  assert.equal(text.includes("choosePcbSource("), false, "来源判定（含 tscircuit）已随 S290 移除");
+  assert.equal(text.includes("cli.mjs"), false, "依赖探测已随 tscircuit 运行时移除");
 });
 
-check("依赖缺失只在 tscircuit 模式下拦截", () => {
-  assert.match(text, /tscircuit"[^;]*?&&[^;]*?cli\.mjs|cli\.mjs[^;]*?tscircuit"/u, "依赖检查应与 tscircuit 判定同条件");
+check("自动构建不再有运行时依赖前置", () => {
+  assert.equal(
+    /依赖还没装|ensureEcadRuntime|ecadRuntimeDir/u.test(text),
+    false,
+    "运行时前置条件必须消失，否则网表路仍会被拦下",
+  );
+  assert.match(text, /circuitDirty\(/u, "触发条件只看源码是否比产物新");
+  assert.match(text, /schematicDir/u, "源码扫描认 hardware/schematic（手绘层与手写模型）");
 });
 
 console.log("autobuild-source-units: pass " + passed + " / fail 0");

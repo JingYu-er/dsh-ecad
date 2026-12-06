@@ -17,7 +17,7 @@ import { drawSheetPath } from "../../schematic/draw.js";
 import { readPcb } from "../../schematic/pcb.js";
 import { readBoardBox } from "../dfm.js";
 import { resolveProjectLayout } from "../../project-layout.js";
-import { findLatestKicadBuild, planEcadWorkspace } from "../tsci.js";
+import { findLatestKicadBuild, planEcadWorkspace } from "../workspace.js";
 
 export interface HandPartNet {
   readonly number: string;

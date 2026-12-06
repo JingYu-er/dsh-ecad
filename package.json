@@ -32,7 +32,10 @@
     "test": "node test/run-units.mjs",
     "prepublishOnly": "npm run build",
     "test:pack": "node scripts/pack-smoke.mjs",
-    "test:size": "node scripts/pack-size.mjs"
+    "test:size": "node scripts/pack-size.mjs",
+    "schem:emit": "node scripts/emit-from-source.mjs",
+    "schem:parity": "node scripts/netlist-parity.mjs",
+    "schem:pages": "node scripts/pages-check.mjs"
   },
   "keywords": [
     "dsh-plugin",

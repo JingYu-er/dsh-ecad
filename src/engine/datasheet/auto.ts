@@ -9,7 +9,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { parseJlcpcbFootprints } from "../ecad/jlcpcb.js";
-import { planEcadWorkspace } from "../ecad/tsci.js";
+import { planEcadWorkspace } from "../ecad/workspace.js";
 import { resolveProjectLayout } from "../project-layout.js";
 import { datasheetCacheDir, ensureDatasheet, isLcscCode, readIndex } from "./store.js";
 

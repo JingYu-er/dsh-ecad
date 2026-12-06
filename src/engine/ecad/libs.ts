@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 
-import type { EcadWorkspace } from "./tsci.js";
+import type { EcadWorkspace } from "./workspace.js";
 
 export interface EmbeddedFootprint {
   readonly lib: string;

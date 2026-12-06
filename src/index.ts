@@ -4,7 +4,7 @@
  * 结构：L0 engine/subprocess-runner（进程）→ L1 engine/*（纯逻辑）→
  *      L3 tools/*（模型可见工具）← 本文件只做装配。
  *
- * 这个插件只做硬件侧：原理图（手写模型直出，或旧路 tscircuit）、KiCad PCB、ERC/DRC/DFM、
+ * 这个插件只做硬件侧：原理图（手写模型直出，或手绘 .kicad_sch）、KiCad PCB、ERC/DRC/DFM、
  * BOM 与成本、叠层阻抗、EMC、机械、Gerber 与 3D。固件侧的编译、烧录、调试在 dsh-stm32。
  */
 
@@ -16,7 +16,7 @@ import { registerSchRedrawTool } from "./tools/sch-redraw.js";
 import { registerSchEmitTool } from "./tools/sch-emit.js";
 import { registerSchEditTools } from "./tools/sch-edit.js";
 import { registerSchDrawTools } from "./tools/sch-draw.js";
-import { registerImportTools } from "./tools/import-circuit.js";
+
 import { registerLayoutTools } from "./tools/layout.js";
 import { registerDatasheetTools } from "./tools/datasheet.js";
 import { registerGenTools } from "./tools/gen.js";
@@ -27,7 +27,7 @@ import { agentIdOf, agentOfSession, noteSessionAgent, noteSessionDir, sessionDir
 import { emitEvent } from "./engine/event-bus.js";
 import { runAutoBuild } from "./engine/ecad/autobuild.js";
 import { locateEcadToolchain } from "./engine/ecad/toolchain.js";
-import { planEcadWorkspace } from "./engine/ecad/tsci.js";
+import { planEcadWorkspace } from "./engine/ecad/workspace.js";
 import { resolveProjectLayout } from "./engine/project-layout.js";
 import { startEventLog } from "./engine/event-log.js";
 import { instrumentContext } from "./engine/tool-events.js";
@@ -70,7 +70,7 @@ export function apply(ctx: DshContext): void {
   registerSchEmitTool(toolsCtx);
   registerSchEditTools(toolsCtx);
   registerSchDrawTools(toolsCtx);
-  registerImportTools(toolsCtx);
+
   registerLayoutTools(toolsCtx);
   registerDatasheetTools(toolsCtx);
   registerGenTools(toolsCtx);
