@@ -1,11 +1,12 @@
 /**
  * L3：电路设计工具（S97）——原理图导网表建板，用 kicad-cli 验收，导出 STEP。
  *
- * 四个工具的分工：
+ * 本层工具的分工：
  *   ecad_init  一次性的工作区初始化（schematic/、kicad/、libs/、out/）
  *   ecad_design 一次跑完：出图或读 .kicad_sch → 导网表建板 → 检查 → 导出
  *   ecad_check 跑 kicad-cli ERC/DRC：把违规项收敛成结构化清单
  *   ecad_step  从 KiCad 板导出 STEP，并报告缺失的 3D 模型
+ *   ecad_clean 把中间产物归位到 <kicad>/.work/（默认只算不搬），并写成品说明
  *
  * 写者只有一个：`.kicad_sch` / `.kicad_pcb` 由设计流水线生成，本层不直接改它们。
  */
@@ -43,6 +44,8 @@ export const ECAD_EXPORT_TOOL = "ecad_export";
 export const ECAD_VERIFY_TOOL = "ecad_verify";
 
 export const ECAD_PACKAGE_TOOL = "ecad_package";
+/** 中间产物归位：把候选板、布线中间步、备份收进 .work/，并写一份「成品是哪些文件」的说明。 */
+export const ECAD_CLEAN_TOOL = "ecad_clean";
 
 const fileSizeSchema: JsonSchema = {
   type: "object",
@@ -820,6 +823,95 @@ export function registerEcadTools(ctx: DshContext): void {
         files: packed.files,
         skipped: packed.skipped,
         notes: check.ok ? packed.notes : [...packed.notes, "读回自检失败，交付包可能损坏"],
+      };
+    },
+  });
+
+  ctx.tools.register({
+    name: ECAD_CLEAN_TOOL,
+    description:
+      "整理 kicad 目录：把候选板（.norm/.auto/.own）、布线中间步（.kicad_pcb.autoroute/）与 .bak 备份归位到 .work/，并在目录里写一份「成品是哪几个文件」的 README；默认只列清单不动文件（apply: true 才搬）。",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        projectDir: { type: "string", description: "工程根目录；缺省为会话工作目录。" },
+        apply: { type: "boolean", description: "true 才真的搬；默认 false 只回清单。" },
+        keepBackups: { type: "number", description: "只保留最新 N 份 .bak；不给就一份都不删（.bak 是唯一不可重现的回滚点）。" },
+      },
+      required: [],
+    },
+    output: {
+      schema: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          ok: { type: "boolean" },
+          error: { type: "string" },
+          applied: { type: "boolean" },
+          workDir: { type: "string" },
+          moved: { type: "array", items: { type: "string" } },
+          kept: { type: "array", items: { type: "string" } },
+          readme: { type: "string" },
+          notes: { type: "array", items: { type: "string" } },
+        },
+        required: ["ok", "error", "applied", "workDir", "moved", "kept", "readme", "notes"],
+      },
+      render: (_args, value) => {
+        const result = value as {
+          ok: boolean;
+          error: string;
+          applied: boolean;
+          workDir: string;
+          moved: string[];
+          kept: string[];
+          readme: string;
+          notes: string[];
+        };
+        if (!result.ok) return [{ type: "text", text: "整理失败：" + result.error }];
+        const lines: string[] = [];
+        if (result.moved.length === 0) {
+          lines.push(result.applied ? "目录已经是整理好的状态。" : "没有需要归位的中间产物。");
+        } else if (result.applied) {
+          lines.push("已归位 " + String(result.moved.length) + " 项到 " + result.workDir + "：");
+          for (const name of result.moved.slice(0, 10)) lines.push("- " + name);
+          if (result.moved.length > 10) lines.push("- …还有 " + String(result.moved.length - 10) + " 项");
+        } else {
+          lines.push("将要归位 " + String(result.moved.length) + " 项到 " + result.workDir + "（还没动，加 apply: true 才真搬）：");
+          for (const name of result.moved.slice(0, 10)) lines.push("- " + name);
+          if (result.moved.length > 10) lines.push("- …还有 " + String(result.moved.length - 10) + " 项");
+        }
+        if (result.kept.length > 0) lines.push("留在原地的成品与用户文件：" + String(result.kept.length) + " 个");
+        if (result.readme !== "") lines.push("成品说明：" + result.readme);
+        for (const note of result.notes) lines.push("- " + note);
+        return [{ type: "text", text: lines.join("\n") }];
+      },
+    },
+    timeoutMs: 60_000,
+    isConcurrencySafe: () => false,
+    execute: async (args: { projectDir?: string; apply?: boolean; keepBackups?: number }, exec: ToolExec) => {
+      const project = await projectDirOf(ctx, args.projectDir, exec);
+      const empty = { ok: false, error: "", applied: false, workDir: "", moved: [], kept: [], readme: "", notes: [] };
+      if (!project.ok) return { ...empty, error: project.error };
+      const workspace = workspaceOf(project.dir);
+      const { sweepIntermediates } = await import("../engine/ecad/workdir.js");
+      const applied = args.apply === true;
+      const sweep = sweepIntermediates(workspace.kicadDir, {
+        apply: applied,
+        ...(typeof args.keepBackups === "number" ? { keepBackups: args.keepBackups } : {}),
+      });
+      const notes: string[] = [];
+      if (sweep.readmeSkipped !== "") notes.push(sweep.readmeSkipped);
+      if (typeof args.keepBackups === "number") notes.push("按最新 " + String(args.keepBackups) + " 份保留 .bak，更早的已删");
+      return {
+        ok: sweep.ok,
+        error: sweep.error,
+        applied,
+        workDir: sweep.workDir,
+        moved: [...sweep.moved],
+        kept: [...sweep.kept],
+        readme: sweep.readme,
+        notes,
       };
     },
   });

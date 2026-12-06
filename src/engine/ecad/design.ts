@@ -28,6 +28,7 @@ import { findSourceFile, formatDiagnostics } from "../schematic/source.js";
 import { runSourcePipeline } from "../schematic/source-pipeline.js";
 import type { EcadToolchain } from "./toolchain.js";
 import type { EcadWorkspace } from "./workspace.js";
+import { sweepIntermediates } from "./workdir.js";
 
 export interface DesignStep {
   readonly step: string;
@@ -58,6 +59,8 @@ export interface DesignRequest {
   readonly pcb?: boolean;
   /** 网表建板时的原理图；缺省按 hardware/schematic → hardware 根找最新的 .kicad_sch（S255）。 */
   readonly schematicFile?: string;
+  /** 收尾时不把中间产物归位到 .work/（S293）；默认归位，并在 kicad 目录写一份成品说明。 */
+  readonly keepIntermediates?: boolean;
   readonly signal?: AbortSignal;
 }
 
@@ -453,6 +456,21 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
         : fab.error,
       started,
     );
+  }
+
+  // 8. 收尾：中间产物归位（S293）。工具侧 S290 起就只认成品，但目录里堆着 .norm/.auto/.own
+  // 候选板与 .autoroute/ 每一步的中间板时，人打开工程还是不知道该打开哪一个；
+  // 顺手写一份「成品就是这几个文件」的说明，README 已有手写版就不覆盖。
+  if (request.keepIntermediates !== true && kicadDir !== "") {
+    started = Date.now();
+    const sweep = sweepIntermediates(kicadDir, { apply: true });
+    const headline = sweep.moved.length === 0
+      ? "没有需要归位的中间产物"
+      : "归位 " + String(sweep.moved.length) + " 项到 .work/（" +
+        sweep.moved.slice(0, 4).join("、") + (sweep.moved.length > 4 ? " 等" : "") + "）";
+    record("收尾", sweep.ok, sweep.readme === "" ? headline : headline + "，并写了 README.md", started);
+    if (sweep.error !== "") notes.push("收尾：" + sweep.error);
+    if (sweep.readmeSkipped !== "") notes.push("收尾：" + sweep.readmeSkipped);
   }
 
   const failed = steps.filter((step) => !step.ok);

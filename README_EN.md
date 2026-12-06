@@ -63,7 +63,7 @@ Schematic emission also works from the command line: `node scripts/emit-from-sou
 
 Nothing is guessed: a `jlcpcb:C<code>` in `source.project.json` decides the BOM part, and the footprint name decides the PCB footprint. When a footprint is missing, `ecad_part_import` copies it from the KiCad library and only falls back to converting the LCSC page; if both fail the error carries both reasons.
 
-## Tools (54)
+## Tools (55)
 
 ### Project and build
 
@@ -74,6 +74,7 @@ Nothing is guessed: a `jlcpcb:C<code>` in `source.project.json` decides the BOM 
 | `ecad_libs` | extract embedded footprints/symbols into `hardware/libs` and register the tables |
 | `ecad_design` | nine-step pipeline: schematic (hand-written model or hand-drawn .kicad_sch) → merge pads → export libs → ERC → DRC → DFM → STEP → fabrication files (optional routing) |
 | `ecad_step`, `ecad_export`, `ecad_package` | STEP; Gerber/drill/pos (pours are really re-filled through pcbnew before export, CPL shifted to the board origin, Y up), plus a bundle zip with `bundle: true` (Gerber + drill + CPL + BOM + manifest); delivery zip with self-check |
+| `ecad_clean` | tidy `kicad/`: move candidate boards (`.norm`/`.auto`/`.own`), router intermediate steps (`.kicad_pcb.autoroute/`) and `.bak` files into `.work/`, and write a README naming the real deliverables; dry run unless `apply: true` |
 | `ecad_layout_fix` | put workspace and project config files back where they belong |
 
 ### Schematic

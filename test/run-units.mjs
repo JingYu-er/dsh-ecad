@@ -97,6 +97,7 @@ const suites = [
   "redraw-units.test.mjs",
   "emit-units.test.mjs",
   "emit-pages-units.test.mjs",
+  "page-files-units.test.mjs",
   "sch-redraw-tool.test.mjs",
   "symbol-map-units.test.mjs",
   "symbol-library-units.test.mjs",
@@ -111,6 +112,7 @@ const suites = [
   "session-context-units.test.mjs",
   "web-api-units.test.mjs",
   "pagination-copy-units.test.mjs",
+  "workdir-units.test.mjs",
   "legacy-guard-units.test.mjs",
 ];
 

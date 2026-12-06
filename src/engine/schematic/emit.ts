@@ -23,6 +23,8 @@ import {
   type UpstreamSchematic,
 } from "./upstream.js";
 import { buildRootSheet, isPowerNet, planPages, type PageSpec } from "./pages.js";
+import { englishBlockName } from "./block-names.js";
+import { pageFileBase, uniquePageFile } from "./page-files.js";
 import { NOTE_FRAME_ROOM, NOTE_LINE_HEIGHT, NOTE_TITLE_OFFSET } from "./frame-metrics.js";
 
 /** 版图常数全部取 1.27 的整数倍：builder 的栅格检查会拒绝半格坐标。 */
@@ -86,6 +88,8 @@ export interface EmitBlock {
   readonly name: string;
   /** 一行说明，会画在块标题下面；空串就只画标题。 */
   readonly description: string;
+  /** 主器件型号（S293）：只进子页文件名；不写就只写模块名，型号不从 BOM 猜。 */
+  readonly primary?: string;
   readonly parts?: readonly string[];
   /** 给定落点与尺寸（mm）时按它画框，不再由货架装箱决定。两个都给才生效。 */
   readonly origin?: readonly [number, number];
@@ -247,70 +251,10 @@ const BLOCK_DESCRIPTION: Readonly<Record<string, string>> = {
 };
 
 /**
- * 块名 → 图框标题上的英文模块名。
- *
- * 参照件的模块页每页两条文字：一条英文模块名当标题、一条中文功能说明。词表只收常见块名，
- * 认不出的按关键词兜底，最后才落到 MODULE——宁可能看懂，也不把中文塞进英文标题。
+ * 英文模块名的词表搬到了 block-names.ts（S293）：生成子页文件名（page-files.ts）也要用它，
+ * 而 emit.ts 已经 import 了 pages.ts，词表留在这里就成环。这里保留同名再导出，调用方不用改。
  */
-const BLOCK_ENGLISH_NAME: Readonly<Record<string, string>> = {
-  主控与外设: "MCU & PERIPHERALS",
-  无源与去耦: "PASSIVES & DECOUPLING",
-  时钟: "CLOCK",
-  接口与连接: "INTERFACES & CONNECTORS",
-  按键: "PUSH BUTTONS",
-  指示与保护: "INDICATORS & PROTECTION",
-  开关: "SWITCHES",
-  未分块: "UNASSIGNED",
-  主控: "MCU",
-  无源: "PASSIVES",
-  电源: "POWER SUPPLY",
-  供电: "POWER SUPPLY",
-  接口: "INTERFACES",
-  灯: "LED INDICATORS",
-  显示: "DISPLAY",
-  传感: "SENSORS",
-  存储: "STORAGE",
-  调试: "DEBUG",
-};
-
-/** 块名里出现这些词就按它认模块；顺序即优先级。 */
-const BLOCK_ENGLISH_KEYWORD: readonly (readonly [string, string])[] = [
-  ["主控", "MCU"],
-  ["单片机", "MCU"],
-  ["电源", "POWER SUPPLY"],
-  ["供电", "POWER SUPPLY"],
-  ["去耦", "DECOUPLING"],
-  ["无源", "PASSIVES"],
-  ["接口", "INTERFACES"],
-  ["连接", "CONNECTORS"],
-  ["按键", "PUSH BUTTONS"],
-  ["键盘", "KEYPAD"],
-  ["时钟", "CLOCK"],
-  ["晶振", "CLOCK"],
-  ["指示", "INDICATORS"],
-  ["灯", "LED INDICATORS"],
-  ["显示", "DISPLAY"],
-  ["传感", "SENSORS"],
-  ["存储", "STORAGE"],
-  ["调试", "DEBUG"],
-  ["保护", "PROTECTION"],
-  ["开关", "SWITCHES"],
-];
-
-const ASCII_ONLY = /^[\x20-\x7e]+$/u;
-
-/** 图框标题上的英文模块名：块名本身是 ASCII 就直接大写使用。 */
-export function englishBlockName(name: string): string {
-  const text = name.trim();
-  if (text === "") return "MODULE";
-  const direct = BLOCK_ENGLISH_NAME[text];
-  if (direct !== undefined) return direct;
-  if (ASCII_ONLY.test(text)) return text.toUpperCase();
-  for (const [needle, english] of BLOCK_ENGLISH_KEYWORD) {
-    if (text.includes(needle)) return english;
-  }
-  return "MODULE";
-}
+export { englishBlockName } from "./block-names.js";
 
 /** 说明文字的折行宽度：参照件的模块页一行不超过 40 个汉字。 */
 const NOTE_WIDTH = 40;
@@ -1155,7 +1099,14 @@ export function planPagedSheets(model: EmitModel, maxPartsPerPage?: number): rea
     }),
     maxPartsPerPage === undefined ? {} : { maxPartsPerPage },
   );
-  return planned.pages.map((page, index) => {
+  // 主器件型号只用于子页文件名；BlockPlan 里没有它，从模型声明里按块名取一次。
+  const primaryOf = new Map<string, string>();
+  for (const item of model.blocks) {
+    const primary = item.primary?.trim() ?? "";
+    if (primary !== "") primaryOf.set(item.name, primary);
+  }
+  const usedFiles = new Set<string>();
+  return planned.pages.map((page) => {
     // 电源网不进 planPages 的端口（它的口径是各页用电源符号就近接），但这版写出没有电源
     // 符号库，分页后 GND/VCC 若只用普通 label 就只在本页连通，整网会被拆成每页一段
     // （实测 25 处拆网里最后 2 条就是它们）。所以这里把电源网也当端口：子页挂
@@ -1167,12 +1118,24 @@ export function planPagedSheets(model: EmitModel, maxPartsPerPage?: number): rea
     // 这一页来自哪个块：切页只改页名，块的设计意图要跟着页走，不能退化成硬编码词表。
     const block = blocks.find((item) => item.parts.some((part) => page.parts.includes(part.ref)));
     const intent = (block?.description ?? "").trim();
+    // 文件名学华秋导出目录：<主器件型号>_<英文模块名> / placeholder_<中文块名>，不带工程名前缀。
+    // 主干用块名而不是 page.name：切页的 _2 由重名去重补上（PASSIVES、PASSIVES_2）。
+    const blockName = block?.name ?? page.name;
+    const primary = primaryOf.get(blockName);
+    const file = uniquePageFile(
+      pageFileBase({
+        blockName,
+        hasParts: page.parts.length > 0,
+        ...(primary === undefined ? {} : { primary }),
+      }),
+      usedFiles,
+    );
     return {
       name: page.name,
       title: englishBlockName(block?.name ?? page.name),
       description: intent,
       notes: wrapBlockNotes(intent),
-      file: model.projectName + "_p" + String(index + 1) + ".kicad_sch",
+      file,
       partRefs: page.parts,
       netNames: page.nets,
       ports,

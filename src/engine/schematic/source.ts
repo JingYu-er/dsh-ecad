@@ -62,6 +62,11 @@ export interface SourceBlock {
   readonly name: string;
   /** 一行说明，画在块标题下面；空串就是只画标题。 */
   readonly description?: string;
+  /**
+   * 这一页的主器件型号（S293）：只影响子页文件名，进 `HT7533-3_POWER_SUPPLY.kicad_sch`。
+   * 不写就只写模块名——型号不从 BOM 猜，猜错比不写更误导。
+   */
+  readonly primary?: string;
   /** 显式列出的器件；省略时由器件的 block 字段归块。 */
   readonly parts?: readonly string[];
   /** 块在纸上的落点与尺寸（mm）。给了就按它排，不给由写出器按格子启发式摆。 */
@@ -238,6 +243,7 @@ export function parseSourceProject(text: string, origin = "source"): ParsedSourc
     blocks.push({
       name: asString(item.name),
       description: asString(item.description) === "" ? undefined : asString(item.description),
+      primary: asString(item.primary) === "" ? undefined : asString(item.primary),
       parts: asStringArray(item.parts).length === 0 ? undefined : asStringArray(item.parts),
       origin: pair(item.origin),
       size: pair(item.size),
@@ -461,6 +467,7 @@ export function sourceToEmitModel(project: SourceProject): EmitModel {
   const blocks: EmitBlock[] = (project.blocks ?? []).map((block) => ({
     name: block.name,
     description: block.description ?? "",
+    ...(block.primary === undefined ? {} : { primary: block.primary }),
     ...(block.parts === undefined ? {} : { parts: [...block.parts] }),
     ...(block.origin === undefined ? {} : { origin: [...block.origin] as [number, number] }),
     ...(block.size === undefined ? {} : { size: [...block.size] as [number, number] }),

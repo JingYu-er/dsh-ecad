@@ -24,8 +24,9 @@ const GOLDEN = [
   "ecad_sch_review",
   "ecad_sch_to_ioc",
   "ecad_bom",
-  "ecad_brief",
+  "ecad_brief",
   "ecad_check",
+  "ecad_clean",
   "ecad_design",
   "ecad_export",
   "ecad_init",
@@ -61,7 +62,7 @@ const GOLDEN = [
   "ecad_power",
   "ecad_sch_draw",
   "ecad_sch_edit",
-  "ecad_sch_emit",
+  "ecad_sch_emit",
   "ecad_sch_sync",
   "ecad_stackup",
   "ecad_symbol_footprint",
@@ -100,7 +101,7 @@ async function collectTools() {
 test("工具链路：注册 54 个，名字、描述、参数与输出齐备", async () => {
   const tools = await collectTools();
   const names = tools.map((item) => String(item.name));
-  assert.deepEqual([...names].sort(), [...GOLDEN].sort(), "工具清单与约定的 54 个不一致");
+  assert.deepEqual([...names].sort(), [...GOLDEN].sort(), "工具清单与约定的 55 个不一致");
   assert.equal(new Set(names).size, names.length, "工具名有重复");
   for (const def of tools) {
     assert.equal(typeof def.description, "string", def.name + " 缺 description");

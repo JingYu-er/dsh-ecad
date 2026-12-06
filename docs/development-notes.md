@@ -1,3 +1,15 @@
+### 二百八十五、子页按模块命名、中间产物归位：文件夹里只剩该打开的那几个（S293）
+
+分页子页原来叫 `<工程名>_p1.._pN`，名字不说明是哪一块；`hardware/kicad` 里又同时堆着 `.norm/.auto/.own` 候选板、`.kicad_pcb.autoroute/` 里每一步的中间板和 `.bak`。工具侧从 S290 起就只认成品（`pcb-file.ts`），但人打开工程仍要在十几个同名文件里挑。
+
+**命名学华秋导出目录**（`gen/<工程>/export/`）：`<主器件型号>_<英文模块名>.kicad_sch`（`HT7533-3_LDO_Module.kicad_sch`）、空页 `placeholder_<中文块名>.kicad_sch`、不带工程名前缀——华秋那边工程名只出现在根图与 `.kicad_pro` 上。落地分三处：`schematic/block-names.ts` 把英文词表从 emit 搬出来，emit 与 page-files 共用，避免 `pages.ts` ↔ `emit.ts` 成环；`schematic/page-files.ts` 的 `pageFileBase`/`uniquePageFile` 管主干与 `_2` 去重；`blocks[].primary` 进 `source.ts` 模型，只影响文件名，**不猜型号**——猜错比不写更误导，整条链的口径都是「不猜器件」。顺带补上 `pages.ts` 里原本算好却没接出去的 slug（`planPages` 的 `usedFiles` 是死变量），uuid 种子从 `page.file` 改成 `page.name`，否则改个文件名会让全部 sheet uuid 抖一遍。
+
+**清理改成参照式**：`schematic-set.ts` 的 `sheetFiles()` 读根图里的 `(property "Sheetfile" "…")`，拷贝 = 根图 + 它引用的子页 + `.kicad_pro`；清理 = 上一版引用清单 − 这一版引用清单，`_p<数字>` 只作兼容。理由很直接：改了模块名之后旧文件名不符合任何模式，模式匹配永远抓不到它，只能拿两份引用清单做差集。
+
+**中间产物归位**：`ecad/workdir.ts` 的 `sweepIntermediates` 只认已知中间产物，搬进 `.work/`（点开头，KiCad 的最近工程与选择器都不列），并在目录里写一份 README 指明该打开哪几个文件。`ecad_design` 收尾自动跑一次（`keepIntermediates: true` 可关），`ecad_clean` 默认只列清单。两条不动的红线：`.auto/.own` 候选板在 apply 之前是「待验收成果」，只由收尾或显式 `ecad_clean` 触发，不在布线结束时偷偷搬；`.bak` 是唯一不可重现的回滚点，默认一份不删，给 `keepBackups` 才按最新 N 份轮转。目录里已有手写 README（没有插件标记）时只报原因、不覆盖。
+
+验收：`node test/run-units.mjs` **536 条全绿**（521 + emit-pages +2 / page-files 6 / workdir 7）；`npx tsc --noEmit` 0；`node scripts/pack-size.mjs` 1076.7 KB / 289 文件。
+
 ### 二百八十四、七个模块共用一个板级模型：一处解析、五处投影（S292）
 
 判断：审计 C5 的原文是「七个模块各自再解析一遍 `.kicad_pcb`」。逐行核过之后真相更糟：五个私有解析器（`diff` / `emc-deep` / `links` / `reference` / `silk`）根本没用仓库里的 s-expr 解析器，而是各自正则扫描 + 手写括号配平；括号工具也不统一——`diff.ts` / `reference.ts` / `silk.ts` 各内建一份 `blocks()`，`emc-deep.ts` / `links.ts` 调 `emc.ts` 的 `parenBlocks()`（`indexOf("(" + head)`，没有词边界，`(zone` 会命中 `(zone_connect)`），`reference.ts` / `coverage.ts` 又是一份带 `\b` 的正则。同一块板子的焊盘坐标、网络名、铺铜填充在不同体检里能得出不同答案，靠测试碰巧对齐。

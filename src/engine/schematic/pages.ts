@@ -183,7 +183,7 @@ export function buildRootSheet(input: RootSheetInput): string {
         " 0)" +
         " (effects (font (size 2 2)) (justify left bottom))" +
         " (uuid " +
-        quote(stableUuid("text:" + projectName + ":" + page.file)) +
+        quote(stableUuid("text:" + projectName + ":" + page.name)) +
         "))",
     );
 
@@ -202,7 +202,7 @@ export function buildRootSheet(input: RootSheetInput): string {
     out.push("\t\t(fill");
     out.push("\t\t\t(color 0 0 0 0)");
     out.push("\t\t)");
-    out.push("\t\t(uuid " + quote(stableUuid("sheet:" + projectName + ":" + page.file)) + ")");
+    out.push("\t\t(uuid " + quote(stableUuid("sheet:" + projectName + ":" + page.name)) + ")");
     out.push(
       "\t\t(property " +
         quote("Sheetname") +
@@ -247,7 +247,7 @@ export function buildRootSheet(input: RootSheetInput): string {
           " 180)" +
           " (effects (font (size 1.27 1.27)) (justify right))" +
           " (uuid " +
-          quote(stableUuid("pin:" + page.file + ":" + name)) +
+          quote(stableUuid("pin:" + page.name + ":" + name)) +
           "))",
       );
     });
@@ -278,7 +278,7 @@ export function buildRootSheet(input: RootSheetInput): string {
           " " +
           mm(pinY) +
           ")) (stroke (width 0) (type default)) (uuid " +
-          quote(stableUuid("rootwire:" + page.file + ":" + name)) +
+          quote(stableUuid("rootwire:" + page.name + ":" + name)) +
           "))",
       );
       out.push(
@@ -291,7 +291,7 @@ export function buildRootSheet(input: RootSheetInput): string {
           " 180) (fields_autoplaced yes)" +
           " (effects (font (size 1.27 1.27)) (justify right))" +
           " (uuid " +
-          quote(stableUuid("rootlabel:" + page.file + ":" + name)) +
+          quote(stableUuid("rootlabel:" + page.name + ":" + name)) +
           "))",
       );
     });
@@ -329,16 +329,6 @@ function chunkParts(parts: readonly string[], size: number): string[][] {
   return chunks;
 }
 
-/** 文件名只留安全字符：KiCad 不认路径分隔符，端口名里常见的 "/" 会把 Sheetfile 断成两级。 */
-function slugify(name: string): string {
-  const cleaned = name
-    .trim()
-    .replace(/[\\/:*?"<>|\s]+/gu, "_")
-    .replace(/_+/gu, "_")
-    .replace(/^_+|_+$/gu, "");
-  return cleaned === "" ? "page" : cleaned;
-}
-
 function uniqueName(base: string, used: Set<string>): string {
   if (!used.has(base)) {
     used.add(base);
@@ -369,7 +359,6 @@ export function planPages(blocks: readonly PageBlock[], options: PlanOptions = {
 
   const pages: PlannedPage[] = [];
   const usedNames = new Set<string>();
-  const usedFiles = new Set<string>();
 
   blocks.forEach((block, blockIndex) => {
     const baseName = block.name.trim() === "" ? "block-" + String(blockIndex + 1) : block.name.trim();
@@ -380,9 +369,6 @@ export function planPages(blocks: readonly PageBlock[], options: PlanOptions = {
     chunks.forEach((parts, chunkIndex) => {
       const suffix = chunkIndex === 0 ? "" : "_" + String(chunkIndex + 1);
       const name = uniqueName(baseName + suffix, usedNames);
-      let file = slugify(name);
-      if (usedFiles.has(file)) file = uniqueName(file, usedFiles);
-      else usedFiles.add(file);
       pages.push({ name, parts, nets: [...nets] });
     });
   });

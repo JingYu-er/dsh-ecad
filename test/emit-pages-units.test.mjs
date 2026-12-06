@@ -6,7 +6,7 @@
  *   · 端口 = 跨页网络；电源网也占端口（这版没有电源符号库，不提成层次端口就会被拆网），
  *     只有当模型给了电源符号映射（powerNets）时才让电源符号自己连
  *   · 网络归属按引脚算：只连着本页器件的网络不占端口，哪怕同块其它页也列了它
- *   · 文件名带工程前缀且唯一，根图纸按 Sheetfile 引用才不会打结
+ *   · 文件名按模块名（<主器件型号>_<英文模块名>），不带工程前缀且同目录唯一（S293）
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -40,7 +40,7 @@ test("一页一块：块名、文件名、器件归属都按模型来", () => {
   const pages = planPagedSheets(sampleModel());
   assert.equal(pages.length, 2);
   assert.deepEqual(pages.map((page) => page.name), ["无源", "时钟"]);
-  assert.deepEqual(pages.map((page) => page.file), ["DEMO_p1.kicad_sch", "DEMO_p2.kicad_sch"]);
+  assert.deepEqual(pages.map((page) => page.file), ["PASSIVES.kicad_sch", "CLOCK.kicad_sch"]);
   assert.deepEqual(pages[0].partRefs, ["R1", "R2"]);
   assert.deepEqual(pages[1].partRefs, ["R3", "R4"]);
 });
@@ -87,6 +87,32 @@ test("没声明块时按位号前缀归块，仍然每块一页", () => {
   });
   assert.equal(pages.length, 1);
   assert.equal(pages[0].name, "无源与去耦");
+  assert.equal(pages[0].file, "PASSIVES_DECOUPLING.kicad_sch");
   assert.deepEqual(pages[0].partRefs, ["R1", "R2"]);
   assert.deepEqual(pages[0].ports, [], "同页内的网络不占端口");
+});
+
+test("块声明了主器件型号时，文件名以型号开头（S293）", () => {
+  const pages = planPagedSheets({
+    ...sampleModel(),
+    blocks: [
+      { name: "无源", primary: "STM32F103C8T6" },
+      { name: "时钟" },
+    ],
+  });
+  assert.deepEqual(pages.map((page) => page.file), ["STM32F103C8T6_PASSIVES.kicad_sch", "CLOCK.kicad_sch"]);
+});
+
+test("两块撞成同一个英文名时，后一页按 _2 顺延，文件名仍唯一（S293）", () => {
+  const pages = planPagedSheets({
+    projectName: "DEMO",
+    parts: [
+      { ref: "R1", libId: "Device:R", block: "POWER" },
+      { ref: "R2", libId: "Device:R", block: "power" },
+    ],
+    nets: [{ name: "N1", pins: ["R1.1", "R2.1"] }],
+    blocks: [{ name: "POWER" }, { name: "power" }],
+  });
+  assert.equal(pages.length, 2);
+  assert.deepEqual(pages.map((page) => page.file), ["POWER.kicad_sch", "POWER_2.kicad_sch"]);
 });

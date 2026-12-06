@@ -63,7 +63,7 @@ dsh plugin --profile desktop add dsh-ecad
 
 `dsh-ecad` 不猜器件：`source.project.json` 里的 `jlcpcb:C<编号>` 决定 BOM 料号，封装名决定 PCB 封装；缺封装时 `ecad_part_import` 从 KiCad 官方库复制，库里没有才回退立创页面转换，两条都失败会同时给出两个原因。
 
-## 工具参考（54 个）
+## 工具参考（55 个）
 
 ### 工程与构建
 
@@ -74,6 +74,7 @@ dsh plugin --profile desktop add dsh-ecad
 | `ecad_libs` | 把板与图里内嵌的封装/符号抽成 `hardware/libs` 下的真库并登记库表 |
 | `ecad_design` | 九步流水线：原理图（手写模型或手绘 .kicad_sch）→ 合并焊盘 → 导库 → ERC → DRC → 可制造性 → STEP → 制造文件（可选布线） |
 | `ecad_step` / `ecad_export` / `ecad_package` | 导 STEP；导 Gerber/钻孔/贴片坐标（导出前用 pcbnew 真重铺覆铜，CPL 平移到板框左下角、Y 向上），加 `bundle: true` 另打一个整包 zip（Gerber + 钻孔 + CPL + BOM + manifest）；打包交付 zip（含自检） |
+| `ecad_clean` | 整理 `kicad/`：候选板（`.norm`/`.auto`/`.own`）、布线中间步（`.kicad_pcb.autoroute/`）与 `.bak` 归位到 `.work/`，并在目录里写一份「成品是哪几个文件」的说明；默认只列清单，`apply: true` 才搬 |
 | `ecad_layout_fix` | 检查并把 `.dsh-stm32/workspace.conf`、`dsh-stm32.conf` 归位 |
 
 ### 原理图

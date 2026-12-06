@@ -1,4 +1,4 @@
-# 原理图 / PCB 改进计划状态（截至 S292）
+# 原理图 / PCB 改进计划状态（截至 S293）
 
 这份文档回答一件事：`01-六阶段` 与 `T0–T7` 里，哪些已经落地并有验收证据，哪些还没做、缺的是什么。结论只引用仓库里能复跑的命令与数字，不写「应该可以」。
 
@@ -21,6 +21,7 @@
 | 消费面脱离 circuit.json（S267） | `pcb/place-source.ts`：摆放先看 `circuit.json`，没有就用原理图导出的网表折成 `PlacePlan`；`netgate.ts` 加 `dataSource`（schematic / hand / none）；`brief.ts`、`fabrication.ts` 的 BOM 回退原理图；`web-api.ts` 面板 BOM 双来源 | `place-source` 8 条、`netgate-schematic` 4 条、`web-api-source` 3 条；全量套件与 tsc 全绿 |
 | BOM 脱离 circuit.json | `bom.ts` 的 `buildBomFromParts`；`ecad_bom` 在 `readBom` 失败时改读原理图 | `node test/bom-units.test.mjs` 4 条；缺立创编号的行如实计数并在备注里写来源 |
 | 拆 tools/pcb.ts（S291） | `src/tools/pcb/` 六个 part（place / render / checks / power / docs / edit）+ `names.ts` + `shared.ts`；`src/tools/pcb.ts` 只剩 53 行聚合器 | `node test/run-units.mjs` **521 条全绿**；`npx tsc --noEmit` 0；工具名 / 描述 / schema 未变（`tool-contract-units` 的 54 条 GOLDEN 未改） |
+| 子页按模块命名 + 中间产物归位（S293） | `schematic/block-names.ts` / `page-files.ts`；`source.ts` 的 `blocks[].primary`；`schematic-set.ts` 改参照式清理（读根图 `Sheetfile` 做差集）；`ecad/workdir.ts` 把候选板 / 布线中间步 / `.bak` 归到 `.work/` 并写成品 README；`ecad_design` 收尾自动整理，新增 `ecad_clean`（默认 dry-run） | `node test/run-units.mjs` **536 条全绿**；`npx tsc --noEmit` 0；`node scripts/pack-size.mjs` 1076.7 KB / 289 文件 |
 | 七个模块共用一个板级模型（S292） | `src/engine/ecad/pcb/board-model.ts` 一份 `parseSexpr` 读板；`scene.ts` 改为投影；`diff` / `emc-deep` / `links` / `reference` / `silk` 五个私有解析器全部改调；顺带修正焊盘绝对角与丝印旋转 | `node test/run-units.mjs` **521 条全绿**；三块板七入口快照逐数组比对（tracks/vias/zones/outline/refs/bbox/notes 全同，只剩两处 bug 修正）；`npx tsc --noEmit` 0 |
 
 | 工具统一 `ecad_` 前缀（S276） | 43 个 `stm32_*` 改名，`stm32_ecad_*` 折成 `ecad_*`；codemod 改 38 文件 400 处，`lib/` 由 `npm run build` 重生成 | `node test/run-units.mjs` 356 条；`src` 无 `_TOOL = "stm32_`；README 与注册集合仍双向一致 |
@@ -64,4 +65,5 @@ P2 第一版的板是「摆好 + 赋网 + 板框」，93 unconnected、35 cleara
 - **P4 拔依赖**：已做（S258、S259、S262）——`design.ts` 把 `tsci.js` 改成旧路动态导入（走网表路时后端不加载）；`autobuild.ts` 的依赖拦截只看 tscircuit 模式；`runtime.ts` 删除 `npm install` 段，插件不再代装 730 MB 依赖，旧路缺运行时时 `design.ts` 直接给结论而不是跑一次注定失败的构建。三条都有守卫测试。
 - **P4 的 `circuit.json` 消费面：能迁的已迁，剩下的已决定弃置**。S265 让 BOM、S267 让放置 / 网表对账 / 简述 / 面板都改成「有 `circuit.json` 先读它，没有就从原理图取数」。剩下三个下游**弃置**（口径同 `docs/tscircuit-detach.md`）：`normalize.ts`（从 `model_step_url` 还原 tscircuit 生成封装名、把官方封装复制进 `hardware/libs/footprints`）——新路的封装名本来就是 `Lib:Name`，没有可还原的东西；`import.ts`（把 KiCad 板改动写回 `hardware/circuit/index.circuit.tsx`）——它的产物是 tscircuit 源文件，旧路不再是事实源；`jlcpcb.ts`（从 `.circuit.tsx` 读 `footprint=jlcpcb:C<编号>` 并把内嵌封装抽成 `libs/footprints/jlcpcb_<编号>.pretty`）——原理图没有立创编号字段，物理上还原不出来。这三条不做，不是待办。另：在线内核（T4/T5 华秋 HQSCH）同样弃置，理由与证据见 `docs/hqsch-probe.md`（本机无该服务，符号已由 KiCad 官方库 + `symbol-map` 覆盖 43 位号 / 15 封装，官方命中 12）。
 - **分页按电路模块拆，由 AI 判断（不是器件数阈值）**：`emit` 只在模型带 `pagination` 时按页拆；**不做**「超过 N 个器件自动开」——口径是「一块板里有 stm32 最小系统、电源模块、各功能模块，分页该按模块划、由 AI 判断，不能机械按数量」。真要落地，输入应是模块划分（`design.ts` 的 block 划分 / 原理图的模块框图），不是元件计数。另：端口是**块级过给**的，个别子页会开出本页用不到的端口（根图纸上是一条悬空 pin，不影响网表，读图时会看到）。
+- **中间产物与分页命名（S293 已收口）**：`hardware/kicad` 里的候选板（`.norm/.auto/.own`）、布线中间步（`.kicad_pcb.autoroute/`）与 `.bak`，由 `ecad_design` 收尾自动归位到 `.work/` 并写一份 README 指明成品（单独跑用 `ecad_clean`，默认 dry-run）；分页子页按模块命名（`<主器件型号>_<英文模块名>.kicad_sch`、空页 `placeholder_<块名>.kicad_sch`），清理改成读根图 `Sheetfile` 做差集，改名不会留下孤儿页。`.bak` 默认一份不删（唯一不可重现的回滚点）。
 - **第 4 条对账**：已做（S256）——`scripts/pcb-partition.mjs` 比的是真板（旧 `D_NFC.kicad_pcb` vs 网表建出的板），43 件 / 29 网 / 122 焊盘完全等价。注意它比的是**分区**不是布局，布线质量另算。
