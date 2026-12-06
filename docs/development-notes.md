@@ -1,3 +1,36 @@
+### 二百七十九、建板目录只搬了根图，分页在 KiCad 里变成一页（S288）
+
+判断：用户在板工程（`hardware/kicad/`）里打开原理图只看到一页，而 `hardware/schematic/` 里明明是 6 个子页。这不是分页没做，是**搬运只搬了入口**：`design.ts` 用 `copyFileSync` 把源图根文件拷进建板目录，根图里的 `(property "Sheetfile" "xxx_p1.kicad_sch")` 记的是相对文件名，子页没跟过去，KiCad 打开时整棵层次树断链，只剩根页。
+
+同一类 bug 还有两处「随机挑图」：`schOf()` 用 `readdirSync().find(endsWith('.kicad_sch'))`，分页目录里常常先命中 `_p1`；`tsci.ts` 的最近产物扫描用 `filter().sort()[0]`，也会拿子页当入口。三处共同点是**把「目录里有个图」当成「根图就在这」**。
+
+改法：新增 `src/engine/ecad/schematic-set.ts`，两个纯函数——`pickRootSchematic(dir)` 按「与 .kicad_pro 同名 → 不带 _p<数字> 后缀 → 只剩子页时第一张」认入口；`copySchematicSet(fromDir, toDir, rootName)` 把根图 + 同前缀子页 + 同名 .kicad_pro 整套搬过去，源图是单页时反向清掉目标里的孤儿 `_p<数字>.kicad_sch`（只清这一种模式）。`schOf` / `findSourceSchematic` / `tsci.ts` 全部改走 `pickRootSchematic`。
+
+证据：`test/pagination-copy-units.test.mjs` 5 条（整套搬、单页清孤儿、别的图与 txt 不动、源目录只读、根图识别三条分支）；全量 `node test/run-units.mjs` → **537 pass / 0 fail**。demo 里手工调 `copySchematicSet` 后 `hardware/kicad/` 有 8 个文件，`kicad-cli sch erc` 对板工程根图 → **0 error / 13 warning**。
+
+教训：① 层次图的最小可搬运单位是「一整套文件」，不是「入口文件」；② 「取最新 / 取第一个」在分页目录里都是错的，认入口要用结构特征（.kicad_pro 同名、无 `_p` 后缀）；③ 清孤儿要和搬配套，否则从分页退回单页时旧子页会被 KiCad 继续展开。
+
+### 二百八十、参考符号子集随包、11 篇 skill 文档进仓库（S287）
+
+判断：`symbol-map.ts` 把参考符号子集写死成 `D:/Admin/Desktop/ecad改进/...`，换机后子集查不到会**静默回落到官方库**——同一份 `source.project.json` 在不同机器上可能解析出不同符号来源，出图不可复现。同时参考 skill 的 11 篇文档与 assets 一直只存在于作者机器上，插件用户看不到「为什么这么画」。
+
+改法：子集文件复制进 `assets/reference-symbols.kicad_sym`（55,410 B，`package.json` 的 files 已含 assets），`subsetSymbolFile()` 改成 env `ECAD_SYMBOL_SUBSET` → 随包文件 → 旧路径 → 回随包路径；`docs/references/kicad-schematic/` 收录 17 篇 references + 分层模板 5 文件 + README 索引（19 行能力逐条指向工具，6 处如实写「未实现」）；`assets/reference/` 收录 4 个目录的模式生成脚本。`package.json` 的 files 加 `"docs/references"`。
+
+两个打包约束是实测出来的：① `scripts/pack-size.mjs` 禁止包内出现 png/jpg/pdf/zip —— 参考图 20 张 png 进包会让护栏直接红，已从 `assets/reference/` 移除（脚本仍在，缺图不影响工具）；② 不把 `docs/references` 写进 files 的话，`npm pack` 里一个 md 都没有，所谓「随包文档」只对 assets 成立。
+
+证据：`test/symbol-bundled-units.test.mjs` 3 条（默认指向 assets 且含 R/C/AMS1117-3.3/STM32F030F4Px、无 env 时 Device:R 命中 subset、env 仍优先）；`node scripts/pack-size.mjs` → 1076.3 KB / 277 文件 / 护栏通过；`pack-smoke` 全过。
+
+教训：① 「查不到就回落」比「查不到就报错」更难发现，随包资源要把回落顺序写进注释与测试；② 文档也要过打包护栏，二进制参考图与 npm 包天然冲突，选「仓库有、包内无」。
+
+### 二百八十一、块框按模型落位、器件身份进计划、说明不再拆 ASCII 词（S289）
+
+判断：`SourceBlock` 早就声明了 `origin/size`（`source.ts:63-65`），自检还会为「只给一个」告警，但 `sourceToEmitModel` 不传、`EmitBlock` 没有字段——文档承诺的「给了就按它排」在代码里根本不存在，布局永远由货架装箱重算。器件身份同理：只有 `mpn`，没有别名与采购编号，`aliases`/`supplierCode` 在 BOM 与备料环节没有载体。
+
+改法：① `EmitBlock` 加 `origin/size`，`groupBlocks` 有框时按框宽算列、按器件数算行，框高取「给定高」与「内容高」的较大者；`BlockPlan.fixed` 标记，`packBlocks` 先登记固定框，自动装箱的块逐格下移绕开它们（400 格上限防死循环）。② `SourcePart` 与 `EmitPart` 加 `aliases[]` / `supplierCode`，自检新增 `source.part.supplier_duplicate` 与 `source.part.alias_duplicate`（都只告警：两颗同型号电容合法，撞车要人看清单）；`buildDesignPlan` 输出「## 器件身份」一节——符号上只有 value/footprint 的位置，型号与采购编号只能进计划。③ `wrapBlockNotes` 的回退逻辑扩展成「切点两侧都是 ASCII 词字符就回到词首」，`NRST/BOOT0` 不再被拆成 `NRST/` + `BOOT0`。
+
+证据：`test/source-identity-units.test.mjs` 4 条（身份解析与计划、重复只告警、给定框真的画在 (30.48,50.8)-(100.33,101.6)、自动装箱不压固定框）；全量 537 pass / 0 fail；demo 重新出图后 p2 说明为 `STM32F103C8T6 +` / `8MHz 晶振 +` / `NRST/BOOT0`（词完整），`kicad-cli sch erc` 仍 0 error。
+
+教训：① 「文档承诺、代码丢弃」的字段比没有字段更危险，自检要对「声明了但没生效」的字段单独断言；② 装箱算法加固定框后必须显式做碰撞检测，否则固定框会被货架穿过去；③ 中文折行按字符数切会把英文标识符切碎，切点要认 token 边界。
 ### 二百七十八、分页原理图每页说明文字来自设计意图（S286）
 
 判断：分页只解决了「一页装不下」，没解决「每页在说什么」。`planPagedSheets` 切完页，`emitPaged` 拼 `pageModel` 时把 `blocks` 写成 `[{name: plan.name, description: ""}]`（`src/engine/schematic/emit.ts` 两处），于是源里的 `blocks[].description` 在分页路径上被静默丢弃，子页里只剩 `BLOCK_DESCRIPTION` 八条词典句。这不是版式问题，是**信息在表达层被丢掉**：同一个块在单页图纸上一直会显示 description（`groupBlocks` / `region` 有兜底），分页后反而退化。参照件（华秋 export 的模块页）每页两条 `(text …)`：一条英文模块名、一条 4–8 行中文功能/供电/应用说明。

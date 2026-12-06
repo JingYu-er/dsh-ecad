@@ -101,13 +101,17 @@ const suites = [
   "sch-redraw-tool.test.mjs",
   "symbol-map-units.test.mjs",
   "symbol-library-units.test.mjs",
+  "symbol-bundled-units.test.mjs",
   "vendor-builder-units.test.mjs",
   "source-emit-units.test.mjs",
   "source-pipeline-units.test.mjs",
   "source-flags-units.test.mjs",
+  "source-identity-units.test.mjs",
   "source-pages-notes.test.mjs",
+  "source-notes-layout.test.mjs",
   "session-context-units.test.mjs",
   "web-api-units.test.mjs",
+  "pagination-copy-units.test.mjs",
 ];
 
 /** @returns {{pass: number, fail: number, fmt: string} | null} */

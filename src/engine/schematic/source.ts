@@ -39,6 +39,10 @@ export interface SourcePart {
   readonly block?: string;
   /** 厂商型号；IC/连接器给这一个就够，值可以留空。 */
   readonly mpn?: string;
+  /** 同一颗料的别名（厂商第二编号、替代料、旧编号）；只进清单，不进图纸。 */
+  readonly aliases?: readonly string[];
+  /** 采购编号（立创 C 号之类）；BOM 与备料靠它，图上不画。 */
+  readonly supplierCode?: string;
   readonly angle?: 0 | 90 | 180 | 270;
 }
 
@@ -194,6 +198,8 @@ export function parseSourceProject(text: string, origin = "source"): ParsedSourc
       footprint: asString(item.footprint) === "" ? undefined : asString(item.footprint),
       block: asString(item.block) === "" ? undefined : asString(item.block),
       mpn: asString(item.mpn) === "" ? undefined : asString(item.mpn),
+      aliases: asStringArray(item.aliases).length === 0 ? undefined : asStringArray(item.aliases),
+      supplierCode: asString(item.supplierCode) === "" ? undefined : asString(item.supplierCode),
       angle: item.angle === 90 || item.angle === 180 || item.angle === 270 ? item.angle : item.angle === 0 ? 0 : undefined,
     });
   }
@@ -299,11 +305,40 @@ export function validateSourceProject(project: SourceProject): SourceDiagnostic[
     }
     const value = part.value ?? "";
     const mpn = part.mpn ?? "";
+    if (part.supplierCode !== undefined && part.supplierCode.trim() === "") {
+      push("error", "source.part.supplier_code", part.ref + " 的 supplierCode 是空串", part.ref);
+    }
+    for (const alias of part.aliases ?? []) {
+      if (alias.trim() === "") push("error", "source.part.alias", part.ref + " 的 aliases 里有空串", part.ref);
+    }
     if (value === "" && mpn === "") {
       push("error", "source.part.no_value", part.ref + " 既没有 value 也没有 mpn", part.ref);
     }
     if (part.block !== undefined && !project.blocks?.some((block) => block.name === part.block)) {
       push("warning", "source.part.block_unknown", part.ref + " 的 block「" + part.block + "」没有在 blocks 里声明", part.ref);
+    }
+  }
+
+  // 同一颗料填了两个位号时，采购会把数量买成两倍；别名撞车则让「这颗是替代料」失效。两条都只告警，
+  // 因为多颗同型号（两颗 100nF）本来就合法，撞车要靠人看清单确认。
+  const seenSupplier = new Map<string, string>();
+  const seenAlias = new Map<string, string>();
+  for (const part of project.parts) {
+    if (part.supplierCode !== undefined) {
+      const previous = seenSupplier.get(part.supplierCode);
+      if (previous !== undefined) {
+        push("warning", "source.part.supplier_duplicate", part.ref + " 与 " + previous + " 用了同一个 supplierCode：" + part.supplierCode, part.ref);
+      } else {
+        seenSupplier.set(part.supplierCode, part.ref);
+      }
+    }
+    for (const alias of part.aliases ?? []) {
+      const previous = seenAlias.get(alias);
+      if (previous !== undefined) {
+        push("warning", "source.part.alias_duplicate", part.ref + " 与 " + previous + " 用了同一个别名：" + alias, part.ref);
+      } else {
+        seenAlias.set(alias, part.ref);
+      }
     }
   }
 
@@ -410,6 +445,9 @@ export function sourceToEmitModel(project: SourceProject): EmitModel {
       ...(part.footprint === undefined ? {} : { footprint: part.footprint }),
       ...(part.block === undefined ? {} : { block: part.block }),
       ...(part.angle === undefined ? {} : { angle: part.angle }),
+      ...(part.mpn === undefined ? {} : { mpn: part.mpn }),
+      ...(part.aliases === undefined ? {} : { aliases: [...part.aliases] }),
+      ...(part.supplierCode === undefined ? {} : { supplierCode: part.supplierCode }),
     };
     return partBase as EmitPart;
   });
@@ -424,6 +462,8 @@ export function sourceToEmitModel(project: SourceProject): EmitModel {
     name: block.name,
     description: block.description ?? "",
     ...(block.parts === undefined ? {} : { parts: [...block.parts] }),
+    ...(block.origin === undefined ? {} : { origin: [...block.origin] as [number, number] }),
+    ...(block.size === undefined ? {} : { size: [...block.size] as [number, number] }),
   }));
 
   return {

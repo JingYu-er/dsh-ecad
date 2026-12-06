@@ -18,6 +18,7 @@ import type { SubprocessService } from "../../types.js";
 import { runCapture } from "../subprocess-runner.js";
 import { JLC_STANDARD, writeDru } from "./dfm.js";
 import { materializeBoardLibraries, normalizeKicadProject } from "./normalize.js";
+import { pickRootSchematic } from "./schematic-set.js";
 import { applySchEdits, editStorePath, readSchEdits } from "../schematic/edit.js";
 import { tsxPathOf, vendorJlcpcbFootprints } from "./jlcpcb.js";
 import { ecadEnv, type EcadToolchain } from "./toolchain.js";
@@ -378,10 +379,8 @@ function newestKicadProject(roots: readonly string[]): { kicadDir: string; pcbFi
       // 同一毫秒内写完的两份产物在 Windows 上时间戳可能相等；相等时按路径字典序定胜负，
       // 否则遍历顺序（readdir 的实现细节）会让「取最新」变成不确定的行为。
       if (best !== null && (mtimeMs < best.mtimeMs || (mtimeMs === best.mtimeMs && path <= best.pcbFile))) continue;
-      const schematicFile = readdirSync(current)
-        .filter((name) => name.endsWith(".kicad_sch"))
-        .map((name) => join(current, name))
-        .sort()[0];
+      // 分页图里 readdir 先命中 _p1 的情况很常见，入口一律按根图认（S288）。
+      const schematicFile = pickRootSchematic(current) || undefined;
       best = { kicadDir: current, pcbFile: path, schematicFile: schematicFile ?? "", mtimeMs };
     }
   }

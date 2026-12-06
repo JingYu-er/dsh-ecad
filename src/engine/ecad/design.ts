@@ -6,8 +6,8 @@
  * 失败也继续往下走（只读检查与导出不依赖上一步的「全部成功」）。
  */
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import type { SubprocessService } from "../../types.js";
 import { exportFabrication } from "./fabrication.js";
 import { exportStep, runDrc, runErc } from "./checks.js";
@@ -21,6 +21,7 @@ import { readRouting } from "./pcb/routing.js";
 import { readReference } from "./pcb/reference.js";
 import { buildBoardFromSchematic, fillZones } from "./pcb/netlist-board.js";
 import { ecadRuntimeDir, runtimeReady } from "./runtime.js";
+import { copySchematicSet, pickRootSchematic } from "./schematic-set.js";
 import { countCopperLayers, druFloorForLayers, ensureDesignRules } from "./pcb/rules.js";
 import { findSourceFile, formatDiagnostics } from "../schematic/source.js";
 import { runSourcePipeline } from "../schematic/source-pipeline.js";
@@ -64,14 +65,15 @@ function pcbOf(kicadDir: string): string {
   return name === undefined ? "" : join(kicadDir, name);
 }
 
+/** 构建目录里的根图：分页图的子页也满足 *.kicad_sch，不能随机挑到 _p1（S288）。 */
 function schOf(kicadDir: string): string {
-  const name = readdirSync(kicadDir).find((item) => item.endsWith(".kicad_sch"));
-  return name === undefined ? "" : join(kicadDir, name);
+  return pickRootSchematic(kicadDir);
 }
 
 /**
  * 网表建板的原理图来源（S255）：显式参数 → hardware/schematic → hardware 根 → 上次构建目录。
- * 取 mtime 最新的一份：层次图里子页通常更早生成，根图才是要作为入口的那张。
+ * 每个候选目录认「根图」而不是 mtime 最新的一份：分页图的子页 _p1.._pN 也是 *.kicad_sch，
+ * 按时间挑会拿子页当入口，KiCad 里就只剩一页（S288）。
  */
 function findSourceSchematic(workspace: EcadWorkspace, explicit?: string): string {
   if (explicit !== undefined && explicit !== "" && existsSync(explicit)) return explicit;
@@ -80,10 +82,8 @@ function findSourceSchematic(workspace: EcadWorkspace, explicit?: string): strin
   const roots = [join(workspace.root, "schematic"), workspace.root, workspace.kicadDir];
   for (const root of roots) {
     if (!existsSync(root)) continue;
-    const files = readdirSync(root).filter((name) => name.endsWith(".kicad_sch"));
-    if (files.length === 0) continue;
-    files.sort((left, right) => statSync(join(root, right)).mtimeMs - statSync(join(root, left)).mtimeMs);
-    return join(root, files[0] as string);
+    const found = pickRootSchematic(root);
+    if (found !== "") return found;
   }
   return "";
 }
@@ -227,8 +227,15 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
     }
     kicadDir = workspace.kicadDir;
     mkdirSync(kicadDir, { recursive: true });
+    // 分页图要整套搬：根图里的 (sheet ... (property "Sheetfile" "xxx_p1.kicad_sch")) 记住的是
+    // 相对文件名，只搬根图会让子页断链，KiCad 打开就只剩一页（S288）。
+    const schematicSet = copySchematicSet(dirname(source), kicadDir, basename(source));
+    if (schematicSet.removed.length > 0) {
+      notes.push(
+        "分页原理图：整套 " + String(schematicSet.copied.length) + " 个文件已搬进 kicad，清掉上一版遗留子页 " + schematicSet.removed.join("、"),
+      );
+    }
     schematicFile = join(kicadDir, basename(source));
-    if (source !== schematicFile) copyFileSync(source, schematicFile);
     pcbFile = schematicFile.replace(/\.kicad_sch$/u, ".kicad_pcb");
     const existingBoards = embeddedCandidates(workspace, pcbFile);
     const made = await buildBoardFromSchematic({

@@ -1,4 +1,4 @@
-# 原理图 / PCB 改进计划状态（截至 S285）
+# 原理图 / PCB 改进计划状态（截至 S289）
 
 这份文档回答一件事：`01-六阶段` 与 `T0–T7` 里，哪些已经落地并有验收证据，哪些还没做、缺的是什么。结论只引用仓库里能复跑的命令与数字，不写「应该可以」。
 
@@ -33,6 +33,10 @@
 | KiCad 依赖套件用 skip 守卫回归汇总（S284） | `test/fixtures/kicad-host.mjs` 的 `hostKicadSkip`（`ECAD_TEST_NO_KICAD=1` 或本机缺库/缺符号时 skip）；6 个套件重新登记进 `test/run-units.mjs` | `node test/run-units.mjs` → **TOTAL pass=514 fail=0**；`ECAD_TEST_NO_KICAD=1` → 499 pass / 0 fail / skipped 15（sch-redraw 2、symbol-map 8、symbol-library 3、vendor-builder 2） |
 | 手写模型补电源标志与未连接标记（S285） | `source.ts` 的 `powerFlags` 与单脚 `noConnect`（`source.power_flag.unknown` / `source.net.no_connect_multi`）；`emit.ts` 的「电源标志」块（只第一页、查 Power output 含 `extends` 继承、端口网挂层次标签）；`design.ts` 的 `netlistAcceptance(handwritten)` 缺件 reject 不回落；`emit-from-source.mjs` 的 `--force` 只删自身产物 | `node test/run-units.mjs` → **TOTAL pass=518 fail=0**（新增 `source-flags-units` 4 条）；demo 图 `kicad-cli sch erc` 41 条（10 error）→ **18 条 0 error**；`source.project.json` 不再被 `--force` 删掉 |
 | 分页每页说明文字来自设计意图（S286） | `emit.ts` 的 `englishBlockName` / `wrapBlockNotes` / `EmitPagePlan.notes`：说明取 `blocks[].description`（缺省才用词表），标题左上、说明折 2–6 行落框内，分页不再把 description 置空，框高按行数预留 `noteRoom` | `node test/run-units.mjs` → **TOTAL pass=522 fail=0**（新增 `source-pages-notes` 4 条：每页恰好 2 条 text、词表句不再出现、缺 description 回落、折行边界）；demo 6 页每页 2 条 text，`kicad-cli sch erc` 仍 **0 error / 18 warning** |
+| 参考符号子集随包（S287） | `assets/reference-symbols.kicad_sym`（55,410 B）；`symbol-map.ts` 的 `subsetSymbolFile()` 顺序 = env → 随包 → 旧路径；`package.json` files 加 `docs/references` | `node test/symbol-bundled-units.test.mjs` 3 条；`pack-size` 1076.3 KB / 277 文件 / 护栏通过；`pack-smoke` 全过 |
+| skill 文档进仓库（S287） | `docs/references/kicad-schematic/`（17 篇 + 分层模板 + README 19 行索引，6 处如实标「未实现」）；`assets/reference/` 模式生成脚本（png 参考图因打包护栏不随包） | README 每行第 3 列指向具体工具；`npm pack` 清单含 `docs/references/README.md` |
+| 建板目录整套搬分页图（S288） | `src/engine/ecad/schematic-set.ts` 的 `pickRootSchematic` / `copySchematicSet`；`design.ts` 的 `schOf`/`findSourceSchematic` 与 `tsci.ts` 最近产物扫描统一走它 | `test/pagination-copy-units.test.mjs` 5 条；全量 537 pass；demo `hardware/kicad/` 8 个文件、`kicad-cli sch erc` 0 error / 13 warning |
+| 块框落位 + 器件身份 + 词边界折行（S289） | `EmitBlock.origin/size`、`BlockPlan.fixed`、`packBlocks` 碰撞绕行；`SourcePart/EmitPart` 的 `aliases`/`supplierCode` 与 `buildDesignPlan` 的「器件身份」节；`wrapBlockNotes` 不拆 ASCII 词 | `test/source-identity-units.test.mjs` 4 条；全量 537 pass；demo p2 说明 `NRST/BOOT0` 完整 |
 
 ## P3 的四个进门条件：四条已满足（S256）
 

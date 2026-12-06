@@ -1103,7 +1103,6 @@ function loadFlatTemplates(directory) {
 	for (const key of [
 		"inset",
 		"titleOffset",
-		"descriptionBottom",
 		"lineHeight",
 		"wireWidth",
 		"contentPadding",
@@ -1133,6 +1132,21 @@ function loadFlatTemplates(directory) {
 		style
 	};
 }
+function wrapFrameText(text, width) {
+	const lines = [];
+	for (const original of String(text).split("\n")) {
+		const trimmed = original.trim();
+		if (trimmed === "") continue;
+		let rest = [...trimmed];
+		while (rest.length > width) {
+			lines.push(rest.slice(0, width).join(""));
+			rest = rest.slice(width);
+		}
+		if (rest.length > 0) lines.push(rest.join(""));
+	}
+	return lines.length === 0 ? [""] : lines;
+}
+
 function rootOf(source) {
 	const root = validatePreviewSchematic(source, "sourcePath");
 	if (children(root, "sheet").length > 0) throw new Error("flat editor accepts single-sheet sources only");
@@ -1431,8 +1445,18 @@ function buildFlatCopy(source, projectName, plan, templates) {
 	const resolvedFrames = plan.frames.map((frame) => resolveFrame(frame, layoutObjects, templates));
 	for (const frame of resolvedFrames) {
 		const [x1, y1] = frame.start, [x2, y2] = frame.end;
-		const lines = frame.description.split("\n").length;
-		if (x2 <= x1 + templates.style.inset * 2 || y2 <= y1 + templates.style.titleOffset + templates.style.descriptionBottom + lines * templates.style.lineHeight) throw new Error(`module frame ${frame.name} is too small for its title and explanation`);
+		const style = templates.style;
+		// 说明改到框内左上角、标题下方起排：首行基线 = 框顶 + titleOffset + lineHeight，之后逐行向下加 lineHeight。
+		// 旧实现在框底向上堆（y2 - descriptionBottom - (lines - 1) * lineHeight），与标题的左上锚点割裂。
+		// 3.81 + 2.54 = 6.35 仍是 1.27 的整数倍；行距沿用 lineHeight（2.54）。
+		const descriptionY = y1 + style.titleOffset + style.lineHeight;
+		// 一行装不下时按「框宽 - 2*inset」折行：字宽按 字号 1.27 × textWidthFactor 估，宁少不多。
+		const charsPerLine = Math.max(1, Math.floor((x2 - x1 - style.inset * 2) / (1.27 * style.textWidthFactor)));
+		const descriptionLines = wrapFrameText(frame.description, charsPerLine);
+		const lines = descriptionLines.length;
+		const descriptionText = descriptionLines.join("\n");
+		if (x2 <= x1 + style.inset * 2 || y2 <= descriptionY + (lines - 1) * style.lineHeight + style.inset) throw new Error(`module frame ${frame.name} is too small for its title and explanation`);
+
 		const tokens = {
 			X1: String(x1),
 			Y1: String(y1),
@@ -1443,9 +1467,9 @@ function buildFlatCopy(source, projectName, plan, templates) {
 			TITLE_X: String(x1 + templates.style.inset),
 			TITLE_Y: String(y1 + templates.style.titleOffset),
 			TITLE_UUID: quote(randomUUID()),
-			DESCRIPTION: quote(frame.description),
+			DESCRIPTION: quote(descriptionText),
 			DESCRIPTION_X: String(x1 + templates.style.inset),
-			DESCRIPTION_Y: String(y2 - templates.style.descriptionBottom - (lines - 1) * templates.style.lineHeight),
+			DESCRIPTION_Y: String(descriptionY),
 			DESCRIPTION_UUID: quote(randomUUID())
 		};
 		additions.push(templates.frame.replace(/\{\{([A-Z_0-9]+)\}\}/gu, (_all, token) => {

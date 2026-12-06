@@ -65,6 +65,10 @@ export interface EmitPart {
   /** 所属功能块名；省略时按位号前缀归块。 */
   readonly block?: string;
   readonly angle?: 0 | 90 | 180 | 270;
+  /** 厂商型号 / 别名 / 采购编号：只进设计计划与清单，符号上仍只写 value 与 footprint。 */
+  readonly mpn?: string;
+  readonly aliases?: readonly string[];
+  readonly supplierCode?: string;
 }
 
 export interface EmitNet {
@@ -80,6 +84,9 @@ export interface EmitBlock {
   /** 一行说明，会画在块标题下面；空串就只画标题。 */
   readonly description: string;
   readonly parts?: readonly string[];
+  /** 给定落点与尺寸（mm）时按它画框，不再由货架装箱决定。两个都给才生效。 */
+  readonly origin?: readonly [number, number];
+  readonly size?: readonly [number, number];
 }
 
 export interface EmitModel {
@@ -310,6 +317,8 @@ const NOTE_MAX_LINES = 6;
 /** 说明的行高与图框上下留白，与 vendor 的 frame-style.json 一致（lineHeight 2.54 / 3.81）。 */
 const NOTE_LINE_HEIGHT = 2.54;
 const NOTE_FRAME_ROOM = 7.62;
+/** 说明首行相对框顶的偏移：标题偏移 3.81 + 行高 2.54，与 vendor 的 descriptionY 同一个数。 */
+const NOTE_TITLE_OFFSET = 3.81;
 
 function noteWidth(length: number): number {
   const target = Math.max(NOTE_MIN_LINES, Math.min(NOTE_MAX_LINES, Math.ceil(length / NOTE_WIDTH)));
@@ -340,6 +349,13 @@ export function wrapBlockNotes(description: string): string {
     }
     // 断点落在标点前时，把紧跟其后的收尾标点一并留到本行，避免下一行以「。」开头。
     while (cut < rest.length && /^[，。；：、！？）】」,.;:!?]/u.test(rest.slice(cut, cut + 1))) cut += 1;
+    // ASCII 词不从中间断开（BOOT0、STM32F103C8T6、NRST/BOOT0 这类被拆成两行很难读）。
+    // 只在「切点两侧都是词字符」时回退到词首；回退有下限，避免整行只剩几个字。
+    const wordChar = (ch: string): boolean => /[A-Za-z0-9_+\-./]/u.test(ch);
+    for (let guard = 0; guard < 40 && cut > Math.max(8, Math.floor(width * 0.4)); guard += 1) {
+      if (!wordChar(rest.slice(cut - 1, cut)) || !wordChar(rest.slice(cut, cut + 1))) break;
+      cut -= 1;
+    }
     lines.push(rest.slice(0, cut).trim());
     rest = rest.slice(cut).trim();
   }
@@ -366,6 +382,8 @@ interface BlockPlan {
   rows: number;
   size: UpstreamPoint;
   origin: UpstreamPoint;
+  /** 位置由模型给定（给 origin+size），装箱不再改它。 */
+  fixed: boolean;
 }
 
 /** 器件归块：声明过的块保持模型里的顺序，没声明的块按出现顺序追加。 */
@@ -373,6 +391,11 @@ function groupBlocks(model: EmitModel, paper: EmitPaper): BlockPlan[] {
   // 单块宽度的上限按图纸算：块比图纸还宽时，怎么排都会压出框外，只能减少列数。
   const paperWidth = (PAPER_SIZE[paper] ?? PAPER_SIZE.A4 ?? [297, 210])[0] ?? 297;
   const maxCols = Math.max(1, Math.min(MAX_COLS, Math.floor((paperWidth - 40 - MARGIN * 2) / CELL_W)));
+  // 模型给了 origin+size 的块按给定矩形画，不再参与货架装箱；装箱要绕开它们（packBlocks）。
+  const boxes = new Map<string, { readonly origin: readonly [number, number]; readonly size: readonly [number, number] }>();
+  for (const block of model.blocks) {
+    if (block.origin !== undefined && block.size !== undefined) boxes.set(block.name, { origin: block.origin, size: block.size });
+  }
   const order: string[] = [];
   const descriptions = new Map<string, string>();
   const members = new Map<string, EmitPart[]>();
@@ -404,22 +427,35 @@ function groupBlocks(model: EmitModel, paper: EmitPaper): BlockPlan[] {
     if (parts.length === 0) continue;
     const cols = Math.min(maxCols, parts.length <= 2 ? 1 : parts.length <= 6 ? 2 : parts.length <= 12 ? 3 : MAX_COLS);
     const rows = Math.ceil(parts.length / cols);
-    // 说明文字是块框里的第二条 (text …)，多行说明会往下占高度：不预留时它压在最下一排
-    // 器件的引脚标签上。只给多行说明预留；单行说明的版面与以前逐字节一致。
+    // 说明文字画在框内左上角、标题下方（vendor 的 descriptionY = y1 + titleOffset + lineHeight），
+    // 只有它的末行压进最下排器件所在的格带时才给框高预留——挪到顶部以后大多数块不用再加高。
     const description = (descriptions.get(name) ?? "").trim() || BLOCK_DESCRIPTION[name] || "";
     const noteLines = description === "" ? 0 : description.split("\n").length;
+    const noteBottom =
+      noteLines === 0 ? 0 : NOTE_TITLE_OFFSET + NOTE_LINE_HEIGHT + (noteLines - 1) * NOTE_LINE_HEIGHT;
+    // 器件按 CELL_H 一格摆放、本体约占格子中间一半：说明末行越过这条线才算与最下排重叠。
+    const lastRowBand = HEADER + MARGIN + (rows - 1) * CELL_H - CELL_H / 4;
     const noteRoom =
-      noteLines <= 1
+      noteLines === 0 || noteBottom <= lastRowBand
         ? 0
         : Math.ceil(((noteLines - 1) * NOTE_LINE_HEIGHT + NOTE_FRAME_ROOM) / GRID_MM) * GRID_MM;
+    const box = boxes.get(name);
+    // 框给了就按框排：列数由框宽定、行数由器件数定，说明放不下时块只会变高（不会挤器件）。
+    // 框窄到一列都放不下也照给的宽度画：版面是作者定的，溢出交给 packBlocks 的 overflow 报。
+    const boxCols = box === undefined ? cols : Math.max(1, Math.min(MAX_COLS, Math.floor((box.size[0] - MARGIN * 2) / CELL_W)));
+    const boxRows = box === undefined ? rows : Math.ceil(parts.length / boxCols);
+    const boxHeight = box === undefined
+      ? HEADER + MARGIN + rows * CELL_H + noteRoom
+      : Math.max(box.size[1], HEADER + MARGIN + boxRows * CELL_H + noteRoom);
     plans.push({
       name,
       description,
       parts,
-      cols,
-      rows,
-      size: [MARGIN * 2 + cols * CELL_W, HEADER + MARGIN + rows * CELL_H + noteRoom],
-      origin: [0, 0],
+      cols: box === undefined ? cols : boxCols,
+      rows: box === undefined ? rows : boxRows,
+      size: box === undefined ? [MARGIN * 2 + cols * CELL_W, HEADER + MARGIN + rows * CELL_H + noteRoom] : [box.size[0], boxHeight],
+      origin: box === undefined ? [0, 0] : [box.origin[0], box.origin[1]],
+      fixed: box !== undefined,
     });
   }
   return plans;
@@ -436,6 +472,20 @@ function packBlocks(plans: BlockPlan[], paper: EmitPaper): { plans: BlockPlan[];
   const size = PAPER_SIZE[paper] ?? PAPER_SIZE.A4 ?? [297, 210];
   const maxHeight = (size[1] ?? 210) - 20;
   const maxWidth = (size[0] ?? 297) - 20;
+  interface Rect {
+    readonly x1: number;
+    readonly y1: number;
+    readonly x2: number;
+    readonly y2: number;
+  }
+  const occupied: Rect[] = [];
+  const overlaps = (rect: Rect, x: number, y: number, width: number, height: number): boolean =>
+    x < rect.x2 && rect.x1 < x + width && y < rect.y2 && rect.y1 < y + height;
+  // 先登记固定框：它们的位置是模型定的，装箱只能绕开，不能挪。
+  for (const plan of plans) {
+    if (!plan.fixed) continue;
+    occupied.push({ x1: plan.origin[0], y1: plan.origin[1], x2: plan.origin[0] + plan.size[0], y2: plan.origin[1] + plan.size[1] });
+  }
   let cursorX = 10;
   let cursorY = 10;
   let shelfHeight = 0;
@@ -443,12 +493,23 @@ function packBlocks(plans: BlockPlan[], paper: EmitPaper): { plans: BlockPlan[];
   for (const plan of plans) {
     const width = plan.size[0];
     const height = plan.size[1];
-    if (cursorX > 10 && cursorX + width > maxWidth) {
-      cursorX = 10;
-      cursorY += shelfHeight + BLOCK_GAP;
-      shelfHeight = 0;
+    if (plan.fixed) {
+      if (plan.origin[0] + width > maxWidth || plan.origin[1] + height > maxHeight) overflow = true;
+      continue;
+    }
+    // 货架经过固定框时必须让位：逐格下移，直到本块与已占区域不重叠。
+    const blocked = (x: number, y: number): boolean => occupied.some((rect) => overlaps(rect, x, y, width, height));
+    for (let guard = 0; guard < 400; guard += 1) {
+      if (cursorX > 10 && cursorX + width > maxWidth) {
+        cursorX = 10;
+        cursorY += shelfHeight + BLOCK_GAP;
+        shelfHeight = 0;
+      }
+      if (!blocked(cursorX, cursorY)) break;
+      cursorY += GRID_MM;
     }
     plan.origin = [cursorX, cursorY];
+    occupied.push({ x1: cursorX, y1: cursorY, x2: cursorX + width, y2: cursorY + height });
     cursorX += width + COLUMN_GAP;
     shelfHeight = Math.max(shelfHeight, height);
     if (cursorY + height > maxHeight) overflow = true;
@@ -472,6 +533,21 @@ export function buildDesignPlan(model: EmitModel): string {
   lines.push("这份计划由 emit.ts 从网表模型直接生成：功能块的自述、器件归属、网络的引脚数都在下面，");
   lines.push("builder 用它校验「图纸是按计划画的」，改模型而不改计划会被它拒绝。");
   lines.push("");
+  // 器件身份：符号上只能写 value/footprint，型号与采购编号没有图形位置可放，但备料必须看得到。
+  // 只列填了身份字段的器件，避免整张清单变成位号表。
+  const identified = model.parts.filter((part) => part.mpn !== undefined || part.supplierCode !== undefined || (part.aliases ?? []).length > 0);
+  if (identified.length > 0) {
+    lines.push("## 器件身份");
+    lines.push("");
+    for (const part of identified) {
+      const bits: string[] = [];
+      if (part.mpn !== undefined) bits.push("mpn " + part.mpn);
+      if (part.supplierCode !== undefined) bits.push("采购 " + part.supplierCode);
+      if ((part.aliases ?? []).length > 0) bits.push("别名 " + (part.aliases ?? []).join(" / "));
+      lines.push("- " + part.ref + "（" + part.libId + "）：" + bits.join("，"));
+    }
+    lines.push("");
+  }
   lines.push("## 功能块");
   lines.push("");
   for (const plan of groupBlocks(model, model.paper ?? "A4")) {

@@ -10,8 +10,9 @@
  * 前缀，所以按 Name 匹配、忽略库名，命中的 libId 仍保留调用方写的库名。
  */
 
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export interface SymbolSource {
   readonly libId: string;
@@ -28,8 +29,18 @@ export interface SymbolLookup {
   readonly searched: readonly string[];
 }
 
-/** 参考工程里的符号子集；换参考工程必须同时改这里。 */
-const DEFAULT_SUBSET = "D:/Admin/Desktop/ecad改进/参考/kicad-schematic-design/assets/drawing-patterns/reference-symbols.kicad_sym";
+/**
+ * 随包的参考符号子集（S287）。
+ *
+ * 以前这里写死成作者机器上的绝对路径，换机后子集查不到、静默退回官方库，
+ * 同一份 source.project.json 在不同机器上出的图就可能不一样。现在子集随包发布
+ * （`assets/reference-symbols.kicad_sym`，`package.json` 的 files 已含 assets），
+ * 解析顺序：env `ECAD_SYMBOL_SUBSET` → 随包文件 → 兼容旧的参考工程路径。
+ */
+const BUNDLED_SUBSET = fileURLToPath(new URL("../../../assets/reference-symbols.kicad_sym", import.meta.url));
+
+/** 旧的参考工程路径，只作兼容；新环境不该依赖它。 */
+const LEGACY_SUBSET = "D:/Admin/Desktop/ecad改进/参考/kicad-schematic-design/assets/drawing-patterns/reference-symbols.kicad_sym";
 
 /** 本机可能装 KiCad 的位置；只保留真实存在的目录，searched 才不会出现假路径。 */
 const DEFAULT_KICAD_DIRS = [
@@ -75,10 +86,18 @@ export function kicadSymbolDirs(): string[] {
   return dirs;
 }
 
-/** 参考子集文件路径；ECAD_SYMBOL_SUBSET 覆盖，同样每次重算。 */
+/**
+ * 参考子集文件路径；每次重算（测试会改 env）。
+ *
+ * env 显式给了就用它（测试与特殊工程）；否则优先随包文件，再退回旧参考工程路径；
+ * 都没有时返回随包路径——`searched` 里能直接看到「该有的那个文件不在」。
+ */
 export function subsetSymbolFile(): string {
   const fromEnv = (process.env.ECAD_SYMBOL_SUBSET ?? "").trim();
-  return fromEnv.length > 0 ? fromEnv : DEFAULT_SUBSET;
+  if (fromEnv.length > 0) return fromEnv;
+  if (existsSync(BUNDLED_SUBSET)) return BUNDLED_SUBSET;
+  if (existsSync(LEGACY_SUBSET)) return LEGACY_SUBSET;
+  return BUNDLED_SUBSET;
 }
 
 /**

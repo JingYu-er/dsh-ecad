@@ -3,7 +3,8 @@
 ## 这份代码是什么
 
 `builder.js` 与 `grid-check-BgWU7a8j.js` 是华秋 KiCad 原理图插件的构建器（builder）产物，
-被原样复制进本仓库供 dsh-ecad 生成 KiCad 原理图使用。字节未做任何修改。
+被原样复制进本仓库供 dsh-ecad 生成 KiCad 原理图使用。
+除下方「本仓库本地补丁」一节记录的一处说明文字摆位改动外，字节未做修改。
 
 - 包名：`@huaqiu/dsh-tool-kicad-schematic-gen`
 - 版本：0.7.32（与 0.6.20 的 builder 产物字节一致，均为 2026-10-26 16:15 构建）
@@ -17,8 +18,23 @@
 | 文件 | 字节 | sha256 |
 |---|---|---|
 | `builder.js` | 55949 | `f6974f1d8e65d27dbf7c4e8024cc554ed9a071b556703f88137879579ed93fc8` |
-| `grid-check-BgWU7a8j.js` | 75077 | `01b733f37f936b58fce285d508ecfaad80977c522209b2c2323672e12ca6f108` |
+| `grid-check-BgWU7a8j.js` | 76142 | `3d82ea60a3a66bf366b1aee2018e590563e1e4f492429cc53094b711a6e5e6c3` |
 | `builder.d.ts` | 18914 | `0de20e33242ff5835caef0576113870b6107cd9ee6a4b7c4db2af62c824d4f07` |
+
+## 本仓库本地补丁（唯一一处）
+
+`grid-check-BgWU7a8j.js` 在复制后被打了**一处**本地补丁（2026-12-06）：功能框里的中文说明文字
+从「框底向上堆」改成「框内左上角、标题下方起排」。
+
+| | 表达式 |
+|---|---|
+| 旧 | `DESCRIPTION_Y = y2 - descriptionBottom - (lines - 1) * lineHeight` |
+| 新 | `DESCRIPTION_Y = y1 + titleOffset + lineHeight`（= 6.35，仍在 1.27 栅格上），随后逐行 +`lineHeight` |
+
+- 顺带加了 `wrapFrameText(text, width)`：一行装不下时按「框宽 - 2*inset」折行，说明不越出框宽。
+- `frame-style.json` 删掉了 `descriptionBottom` 键（新摆位不再需要它），`loadFlatTemplates` 的键校验清单同步收缩。
+- 尺寸守卫从「框底留 descriptionBottom」改成「末行下面至少留一个 inset」，比原来略松，不会因为新摆位误报。
+- `builder.js` 未改，字节仍与上游一致。
 
 ## 许可
 
@@ -39,4 +55,5 @@
 ## 升级方法
 
 替换上述两个文件 + 更新本文件的指纹表 + 跑 `node test/vendor-builder-units.test.mjs`。
-不要手改这两个文件——一改就不再是"原样复制"，许可与可替换性都要重谈。
+除上面那一处已记录的本地补丁外，不要手改这两个文件——一改就不再是"原样复制"，许可与可替换性都要重谈。
+升级上游时若上游仍是旧摆位，需要把该补丁重新打一遍，并同步本文件的指纹表与 `src/engine/schematic/upstream.ts`。
