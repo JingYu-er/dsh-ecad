@@ -1,3 +1,20 @@
+### 二百八十三、拆 tools/pcb.ts：4143 行 → 53 行聚合器 + 6 个 part（S291）
+
+判断：`src/tools/pcb.ts` 一个文件注册 28 个工具、4143 行，改任何一个工具都要在四千行里定位，diff 评审和并行改动都没法做。审计把它列在 P3，理由是它不影响正确性、只影响可维护性——所以这一步只搬不改：工具清单、工具名、描述、参数 schema、注册顺序全部保持原样。
+
+改法：
+- 按「同类工具归一个 part」切六份：`place.ts`（place / route / autoroute）、`render.ts`（render / layers / diff / gerber / 3d）、`checks.ts`（links / layout / routing / silk / bus / reference）、`power.ts`（stackup / impedance / power / emc / mech / candidates）、`docs.ts`（bom / brief / netgate）、`edit.ts`（ipc / ortho / widen / escape / swap）；每个工具一个 `export function registerPcbXxx(ctx: DshContext): void`。
+- 抽 `src/tools/pcb/shared.ts`：`output` / `autorouteOutput` 两个输出助手，`formatBuses` / `pickBoard` / `locatePlaceSchematic` / `newestFile` / `fsMkdir` / `readText` 六个原本散在文件顶层的公共函数。
+- `src/tools/pcb/names.ts` 收 28 个 `PCB_*_TOOL` 常量，\`pcb.ts\` 用 `export * from "./pcb/names.js"` 维持对外导出面。
+- `pcb.ts` 只剩聚合器：一条 import、一条 `export *`、一个 `registerPcbTools` 里 28 行按原顺序调用。
+- 切分一次性脚本按语句块（`JsonSchema` / `ToolDefinition` / 内联 `ctx.tools.register({…})`）归属到工具单元，schema 与 `EMPTY_*` 常量按引用并入；import 按「本 part 是否真的引用这个绑定」裁剪。
+
+证据：`npx tsc --noEmit` 0；`npm run build` 通过（viewer 573.0 KB）；`node test/run-units.mjs` **521 条全绿**——其中 `tool-contract-units` 的 54 个工具名 GOLDEN 与 `schema-subset-units` 的 README 双向一致一行断言都没动，这就是「只搬不改」的机器证据。`git diff --numstat src/tools/pcb.ts` = 41 增 / 4131 删。
+
+没做的（仍是 P3）：C5 七个模块（bus / diff / silk / links / gerber / mech / power）各自再解析一遍 `.kicad_pcb`，缺一个共用的板级模型；C6 十余份 `EMPTY_*` 各写一遍。这两项改的是行为与数据流，不是文件布局，得单独一轮。
+
+教训：切分脚本最容易被三件小事咬住——① 判断「哪个绑定被用到」的正则不能把 `.`（`{ ...EMPTY_X }` 展开）当标识符字符；② 语句收尾要同时认 `};` 与 `});`，否则内联 register 块会把函数的收尾括号吃进去；③ 前置注释必须与下一句合并，否则按 `^(const|function) name` 打 export 会失配。
+
 ### 二百八十二、双实现审计落地：删 tscircuit 构建、七处随手挑文件收敛、CLI 与工具共用一条流水线（S290）
 
 判断：用户问「旧代码和新代码堆叠，逻辑混乱臃肿」。三路并行按行号审完 155 个 .ts，结论不是「两套系统并行」，而是四类问题：① 修法只覆盖一半（分页认根图只修了 `.kicad_sch` 一侧，`.kicad_pcb` 还有 7 处 `readdirSync().find()`）；② 同一能力两份实现（铺铜、电源分析、符号切片、设计计划落盘、CLI 与工具入口）；③ 看着有其实不通（弃用工具仍注册、schema 少参数、指纹表没人校验、自述兜底其实硬失败）；④ 纯死代码。全表条目与行号在 `docs/legacy-audit-s290.md`。

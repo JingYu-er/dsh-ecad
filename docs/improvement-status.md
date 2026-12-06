@@ -1,4 +1,4 @@
-# 原理图 / PCB 改进计划状态（截至 S290）
+# 原理图 / PCB 改进计划状态（截至 S291）
 
 这份文档回答一件事：`01-六阶段` 与 `T0–T7` 里，哪些已经落地并有验收证据，哪些还没做、缺的是什么。结论只引用仓库里能复跑的命令与数字，不写「应该可以」。
 
@@ -20,6 +20,7 @@
 | T7 P3/P4 | `design.ts` 的 `choosePcbSource`/`netlistAcceptance`、`runtime.ts`（不再代装） | 默认 auto：有图走网表、失败或缺件回退；旧路缺运行时提前给结论。`netlist-board-units` 8 条、`runtime-units` 2 条、`autobuild-source-units` 2 条 |
 | 消费面脱离 circuit.json（S267） | `pcb/place-source.ts`：摆放先看 `circuit.json`，没有就用原理图导出的网表折成 `PlacePlan`；`netgate.ts` 加 `dataSource`（schematic / hand / none）；`brief.ts`、`fabrication.ts` 的 BOM 回退原理图；`web-api.ts` 面板 BOM 双来源 | `place-source` 8 条、`netgate-schematic` 4 条、`web-api-source` 3 条；全量套件与 tsc 全绿 |
 | BOM 脱离 circuit.json | `bom.ts` 的 `buildBomFromParts`；`ecad_bom` 在 `readBom` 失败时改读原理图 | `node test/bom-units.test.mjs` 4 条；缺立创编号的行如实计数并在备注里写来源 |
+| 拆 tools/pcb.ts（S291） | `src/tools/pcb/` 六个 part（place / render / checks / power / docs / edit）+ `names.ts` + `shared.ts`；`src/tools/pcb.ts` 只剩 53 行聚合器 | `node test/run-units.mjs` **521 条全绿**；`npx tsc --noEmit` 0；工具名 / 描述 / schema 未变（`tool-contract-units` 的 54 条 GOLDEN 未改） |
 
 | 工具统一 `ecad_` 前缀（S276） | 43 个 `stm32_*` 改名，`stm32_ecad_*` 折成 `ecad_*`；codemod 改 38 文件 400 处，`lib/` 由 `npm run build` 重生成 | `node test/run-units.mjs` 356 条；`src` 无 `_TOOL = "stm32_`；README 与注册集合仍双向一致 |
 | 工具契约与规则落位（S278） | `tools/ecad.ts` 补 `points`/`unconnected`；`tools/pcb.ts` 补 netgate 的 `hand`、8 处 `output.render` 改两参数、autoroute 规则目录改成板子所在目录并补兄弟 `.kicad_pro` | `node test/run-units.mjs` 356 条全绿；snake-console 实测 krt `openNets=0`，DRC 494→57（0 unconnected） |
@@ -55,6 +56,8 @@ P2 第一版的板是「摆好 + 赋网 + 板框」，93 unconnected、35 cleara
 ## 还缺什么
 
 - **S290 收口（先读这条）**：tscircuit 构建整条已移除（`ecad_build`、`tsci.ts`、`import.ts`、`import-circuit.ts`，工具数 56→54），下面 P3/P4 里「自动回退 tscircuit」「旧路动态导入」等描述是 S261–S269 的历史记录，现状见 `docs/development-notes.md` 第二百八十二节；落位改为网表优先，旧 `circuit.json` 只在 `legacyCircuit: true` 时读。
+
+- **P3 拆分收口（S291）**：`src/tools/pcb.ts` 4143 行 → 53 行聚合器 + 六个 part，只搬不改（工具名、描述、schema、注册顺序原样）。P3 还剩两项没做：**C5** 七个模块（bus / diff / silk / links / gerber / mech / power）各自再解析一遍 `.kicad_pcb`，缺一个共用的板级模型；**C6** 十余份 `EMPTY_*` 各写一遍。这两项动的是行为与数据流，要单独一轮。
 
 - **P3 默认切换**：已切（S261）——未设置 `DSH_ECAD_PCB_SOURCE` 时按 auto：有原理图走网表，网表建板失败或出现跳过件时自动回退 tscircuit 并记 note；显式 `netlist` 的失败仍报错，不悄悄换路。布局损失已由 S260 解决（43 件位置 worst 0.0000 mm、板框一致、分区 43/29/122 等价）。回滚开关：`DSH_ECAD_PCB_SOURCE=tscircuit`。**S268 修掉一个让 auto 名存实亡的 bug**：`findSourceSchematic` 在 `workspace.root` 上又拼了一层 `hardware`，而 `planEcadWorkspace` 的 `root` 本来就是 `hardware/`——真实布局里永远找不到图，于是每次都悄悄走旧路。S269 起按 `hardware/schematic` → `hardware/` → `kicad/` 找，`node -e` 探针在 demo 上判为 `netlist`；原测试手拼 workspace 恰好掩盖了这处错位，已改成用 `planEcadWorkspace` 造形状。
 - **P4 拔依赖**：已做（S258、S259、S262）——`design.ts` 把 `tsci.js` 改成旧路动态导入（走网表路时后端不加载）；`autobuild.ts` 的依赖拦截只看 tscircuit 模式；`runtime.ts` 删除 `npm install` 段，插件不再代装 730 MB 依赖，旧路缺运行时时 `design.ts` 直接给结论而不是跑一次注定失败的构建。三条都有守卫测试。
