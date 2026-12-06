@@ -199,7 +199,10 @@ test("noConnect：单端网络不进网表，但命令行给出对应诊断", sk
 });
 
 test("重跑稳定：同一份 source 写第二次，产物字节级一致", skipIf(SETUP_PROBLEM), () => {
-  const { outDir, before } = ensureEmitted();
+  const { outDir } = ensureEmitted();
+  // 基线要现取：前面的网表用例会往同一目录写 check.net / .kicad_prl，
+  // 拿第一次写出时的快照比会把「别的用例新增的文件」误报成重跑不稳定。
+  const before = snapshotDir(outDir);
   const again = runJson(["--project", FIXTURE, "--out", outDir, "--force"]);
   assert.equal(again.status, 0, "第二次写出失败：" + again.stdout.slice(0, 1000));
   const after = snapshotDir(outDir);

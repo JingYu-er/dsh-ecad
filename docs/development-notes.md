@@ -1,3 +1,19 @@
+### 二百七十七、手写模型补电源标志与未连接标记，demo 原理图 ERC 清零（S285）
+
+判断：路线 A（`source.project.json` → 本插件写 `.kicad_sch`）此前**不可能拿到 `ok=true`**——只要图里有电源输入脚，ERC 必报 `power_pin_not_driven`；只要器件有未用引脚，必报 `pin_not_connected`；而 `ecad_design` 把任何 ERC error 当整体失败。这不是「未布线」那种可解释的失败，而是模型表达能力缺两块：**声明式电源标志**与**单脚未连接标记**都在 `EmitModel` 里无处安放。
+
+改法（三处，都在表达层，不动规则）：
+1. `source.project.json` 新增 `powerFlags: ["+5V","+3V3"]`（网络名，不是连接）。`sourceToEmitModel` 过滤网络时从 `pins.length >= 2` 放宽到 `pins.length >= 2 || (net.noConnect === true && net.pins.length === 1)`，单脚网络带 `noConnect: true` 进模型；写出器在那个引脚上落 `(no_connect …)` 而不是连线。自检新增 `source.power_flag.unknown`、`source.net.no_connect_multi`。
+2. `emit.ts` 新增「电源标志」块（`POWER_FLAG_BLOCK`）：每只 `power:PWR_FLAG` 从 pin1 引一段线，端点挂 `label`（单页）或 `hierarchicalLabel`（分页且该网是层次端口）——**分页时挂普通 label 只在页内连通，ERC 照样判未驱动**。分页只在第一页挂（`emitPowerFlags: index === 0`），否则每页一套 `#FLG` 会互相 `pin_to_pin`。
+3. 挂之前先查该网有没有 Power output 引脚（`powerOutPins`）：一个电源网已经由稳压器输出脚驱动时再挂 PWR_FLAG，ERC 会报 `pin_to_pin`（两个 power_out 对撕）。查引脚要跟 `(extends "基准符号")` 递归——参考子集里 `AMS1117-3.3` 就是靠继承 `AP1117-15` 才有引脚的，不跟就把稳压器当「没人驱动」。
+
+同类改法在构建侧：`netlistAcceptance` 增加 `handwritten` 维度——手写模型缺封装时 **reject**（补齐 footprint 再重试），不再回落 tscircuit；tscircuit 路线的 `fallback` 语义保持原样。
+
+顺带修掉一个真 bug：`scripts/emit-from-source.mjs` 的 `--force` 原先 `rmSync(outDir, {recursive:true})`，而 demo 把 `--out` 指成源文件所在目录，于是**源 JSON 被自己删掉**，表现为「source.project.json 跑完就不见了」。现在只删上一次的产物（`*.kicad_sch` / `*.kicad_pro` / `design-plan.md` / `symbols/`）。
+
+证据（`node test/run-units.mjs`）：**TOTAL pass=518 fail=0**，新增 `test/source-flags-units.test.mjs` 4 条（标志只挂一次且跳过已驱动网、未知网名、多端点 noConnect、acceptance 五组）；`test/fixtures/symbols/power.kicad_sym` 是自画的 `PWR_FLAG` + `LDO` 夹具。demo 图 `kicad-cli sch erc` 从 41 条（10 error）降到 **18 条、0 error**（余 11 条 `unconnected_wire_endpoint` + 7 条 `lib_symbol_mismatch`，均 warning）。
+
+教训：① 「缺什么」要在模型里补，不要在规则层放宽——`relaxed` 只对机器生成的图有意义，手写图放宽等于关掉检查；② 表达层的一个字段（单脚网络）会连带改写出器、回读对账、自检码三处，只改解析不改对账会出现「源里声明了、图里没画、没人报错」；③ `--force` 这类破坏性参数必须只删自己产出的东西，目录即源目录的用法迟早出现。
 ### 二百七十六、依赖本机 KiCad 的套件用 skip 守卫回归汇总（S282）
 
 判断：上一条末尾的补记（S281）把这 6 个读本机 KiCad 的套件从 `suites` 里撤了下来，全量停在 464。撤回本身没错——CI 没装 KiCad，跑它们必红——但「不登记」把 50 条用例连带本机回归一起挪出了汇总，之后只剩开发者记得单独跑。真正的缺口是**把登记表与 hermetic 性混成了一件**：一个套件能不能进汇总，取决于它有没有依赖，而不是「CI 有没有装那个东西」。

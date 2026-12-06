@@ -8,7 +8,7 @@
  * 用法：node scripts/emit-from-source.mjs --project <dir> [--out <dir>] [--force] [--json]
  * 退出码：0=写出成功；1=source 自检有 error / 写出失败 / 输出目录已存在；2=用法错误。
  */
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { emitSchematic } from "../lib/engine/schematic/emit.js";
@@ -26,7 +26,7 @@ const USAGE = [
   "用法：node scripts/emit-from-source.mjs --project <dir> [--out <dir>] [--force] [--json]",
   "  --project <dir>  source 工程目录（含 source.project.json / schematic.source.json / source.json）",
   "  --out <dir>      产物目录，缺省 <project>/" + DEFAULT_OUT_DIRNAME,
-  "  --force          产物目录已存在时先删掉再写",
+  "  --force          产物目录已存在时先删掉上次产物（*.kicad_sch / *.kicad_pro / design-plan.md / symbols/）再写",
   "  --json           只输出一行机器可读 JSON（失败时也是 JSON）",
 ].join("\n");
 
@@ -134,7 +134,12 @@ async function main() {
       report({ ok: false, stage: "outDir", file: found.file, projectDir, outDir, message: "输出目录已存在：" + outDir + "；确认覆盖请加 --force", diagnostics: found.diagnostics }, parsed.json);
       return 1;
     }
-    rmSync(outDir, { recursive: true, force: true });
+    // 不能整目录删：--out 常常就指向 source.project.json 所在的 hardware/schematic，
+    // 整目录 rmSync 会把模型自己删掉（S285 实测：出完图源文件跟着消失，同目录还带走了
+    // 外部工具写的缓存）。这里只清上一次的产物，其余文件原样留着。
+    const stale = readdirSync(outDir).filter((name) => name.endsWith(".kicad_sch") || name.endsWith(".kicad_pro") || name === "design-plan.md");
+    for (const name of stale) rmSync(join(outDir, name), { force: true });
+    rmSync(join(outDir, "symbols"), { recursive: true, force: true });
   }
 
   const model = sourceToEmitModel(project);

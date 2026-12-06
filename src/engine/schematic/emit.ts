@@ -9,7 +9,7 @@
  * - 分页是阶段 4 的事（pages.ts）；这里只保证同一页内每个功能块各自成框、引脚标签按网络署名。
  */
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { resolveSymbolLibrary } from "./symbol-library.js";
@@ -42,6 +42,8 @@ const MIN_LEAD = MIN_PITCH;
  * （实测 VCC 就是这样被并进 GND 的）。把基线夹在自己格内，这种共线在几何上就不可能成立。
  */
 const LEAD_HALF_CELL = CELL_W / 2 - MIN_PITCH;
+/** PWR_FLAG 单独成块时用的块名；块说明由写出器给。 */
+const POWER_FLAG_BLOCK = "电源标志";
 
 /** 图纸尺寸（mm），横向摆放。 */
 const PAPER_SIZE: Readonly<Record<string, UpstreamPoint>> = {
@@ -69,6 +71,8 @@ export interface EmitNet {
   readonly name: string;
   /** 端点统一写成「位号.引脚号」，与 netlist.ts 的 pinEndpoint 同一种写法。 */
   readonly pins: readonly string[];
+  /** 这一只脚明确空着：不挂标签，改在引脚上落 (no_connect …)。只允许单端点网络。 */
+  readonly noConnect?: boolean;
 }
 
 export interface EmitBlock {
@@ -87,6 +91,14 @@ export interface EmitModel {
   readonly blocks: readonly EmitBlock[];
   /** 电源网络 → 电源符号库编号（power:GND 之类）；只对这些网络把标签换成电源符号。 */
   readonly powerNets?: Readonly<Record<string, string>>;
+  /**
+   * 要挂 PWR_FLAG 的网络名。
+   *
+   * 为什么必须有这一项：电源输入脚（power_in）只有被 power_out 驱动时 ERC 才不报，
+   * 而「开关电源进来」在图上没有任何图形可表达。KiCad 的写法就是在该网上挂 PWR_FLAG，
+   * 所以模型里要能声明它，否则每个带 LDO/连接器的工程都必然 ERC 失败。
+   */
+  readonly powerFlags?: readonly string[];
   /** 这一页要对外开的层次端口（跨页网络名）；只有多页写出的子页会用到。 */
   readonly ports?: readonly string[];
   /** 端口网名 → 写进 label 的文本；分页写出时由总模型统一算好，避免各页重名后缀不一致。 */
@@ -134,6 +146,8 @@ export interface EmitOptions {
   readonly uuidSeed?: string;
   /** 电源符号库文件（power.kicad_sym）；不给就保留普通标签。 */
   readonly powerLibraryPath?: string;
+  /** 是否画 PWR_FLAG 块；分页写出只在第一页画（缺省 true）。 */
+  readonly emitPowerFlags?: boolean;
 
 }
 
@@ -456,6 +470,53 @@ function resolveAnySymbol(libId: string, options: EmitOptions) {
   return null;
 }
 
+/** 从一个符号库文本里切出顶层符号正文：到下一个顶层符号为止（顶层符号前没有制表符）。 */
+function sliceSymbolBody(text: string, name: string): string | null {
+  const start = text.indexOf('(symbol "' + name + '"');
+  if (start < 0) return null;
+  const boundary = /\n {0,2}\(symbol "/gu;
+  boundary.lastIndex = start + 1;
+  const next = boundary.exec(text);
+  return text.slice(start, next === null ? undefined : next.index);
+}
+
+/**
+ * 某个符号里所有 power_out 引脚号：PWR_FLAG 只挂「没人驱动」的电源网。
+ *
+ * `.kicad_sym` 允许 `(extends "基准符号")` 不写自己的引脚（AMS1117-3.3 就这么继承 AP1117-15），
+ * 所以要顺着 extends 往回找；只看一层会把稳压器判成「没人驱动」，多挂一只 PWR_FLAG 就变 pin_to_pin。
+ */
+function powerOutPins(libId: string, options: EmitOptions): Set<string> {
+  const outs = new Set<string>();
+  const resolved = resolveAnySymbol(libId, options);
+  if (resolved === null) return outs;
+  const seen = new Set<string>();
+  const visit = (libraryPath: string, name: string, depth: number): void => {
+    if (depth > 4 || seen.has(name)) return;
+    seen.add(name);
+    let text = "";
+    try {
+      text = readFileSync(libraryPath, "utf8");
+    } catch {
+      return;
+    }
+    const body = sliceSymbolBody(text, name);
+    if (body === null) return;
+    // 引脚块里 power_out 之后最近的 number 就是这只脚；非贪婪只吃到第一次出现。
+    const pattern = /\(pin\s+power_out\b[\s\S]*?\(number\s+"([^"]+)"/gu;
+    let match = pattern.exec(body);
+    while (match !== null) {
+      const number = match[1];
+      if (number !== undefined) outs.add(number);
+      match = pattern.exec(body);
+    }
+    const base = /\(extends\s+"([^"]+)"\)/u.exec(body);
+    if (base !== null && base[1] !== undefined) visit(libraryPath, base[1], depth + 1);
+  };
+  visit(resolved.libraryPath, resolved.symbolName, 0);
+  return outs;
+}
+
 /**
  * 从模型整页写出。
  *
@@ -567,6 +628,22 @@ export async function emitSchematic(model: EmitModel, options: EmitOptions): Pro
   }
   const byRef = new Map<string, SideEntry>();
   for (const net of model.nets) {
+    // noConnect 的脚不画线、不挂标签，只在引脚端点上打一个叉。
+    // 少了这个叉，KiCad 读图时判「这只脚悬空」，ERC 的 pin_not_connected 永远消不掉。
+    if (net.noConnect === true) {
+      for (const endpoint of net.pins) {
+        const split = splitEndpoint(endpoint);
+        if (split === null) continue;
+        const placedPart = placements.get(split.ref);
+        if (placedPart === undefined) continue;
+        try {
+          placedPart.region.marker("no_connect", placedPart.region.pin(split.ref, split.pin));
+        } catch (error) {
+          warnings.push(split.ref + "." + split.pin + " 的 no-connect 标记画不出来：" + messageOf(error));
+        }
+      }
+      continue;
+    }
     for (const endpoint of net.pins) {
       const split = splitEndpoint(endpoint);
       if (split === null) continue;
@@ -723,6 +800,80 @@ export async function emitSchematic(model: EmitModel, options: EmitOptions): Pro
     }
   }
 
+  // PWR_FLAG：给被声明的电源网络补一个驱动源符号。
+  // 单独成块放在功能块下方：塞进器件区会与成组引脚标签抢同一条基线（实测标签压到符号本体）。
+  // 分页时只在第一页挂：电源网是全局网络，每页各挂一只会变成「标志对标志」的 pin_to_pin。
+  const declaredFlags = options.emitPowerFlags === false
+    ? []
+    : (model.powerFlags ?? []).filter((name) => model.nets.some((net) => net.name === name));
+  // 已经被 Power output 引脚驱动的网再挂 PWR_FLAG，ERC 会报 pin_to_pin（两个电源输出对撕）。
+  const driven = new Set<string>();
+  const outCache = new Map<string, Set<string>>();
+  for (const net of model.nets) {
+    if (!declaredFlags.includes(net.name)) continue;
+    for (const endpoint of net.pins) {
+      const split = splitEndpoint(endpoint);
+      if (split === null) continue;
+      const part = model.parts.find((item) => item.ref === split.ref);
+      if (part === undefined) continue;
+      let outs = outCache.get(part.libId);
+      if (outs === undefined) {
+        outs = powerOutPins(part.libId, options);
+        outCache.set(part.libId, outs);
+      }
+      if (outs.has(split.pin)) driven.add(net.name);
+    }
+  }
+  const portSet = new Set(model.ports ?? []);
+  const flagNets = declaredFlags.filter((name) => !driven.has(name));
+  for (const name of declaredFlags.filter((item) => driven.has(item))) {
+    warnings.push(name + " 已有 Power output 引脚驱动，不挂 PWR_FLAG（挂了 ERC 报 pin_to_pin）");
+  }
+  if (flagNets.length > 0) {
+    const flagSymbol = resolveAnySymbol("power:PWR_FLAG", options);
+    if (flagSymbol === null) {
+      warnings.push("电源标志未画：符号库缺 power:PWR_FLAG（" + flagNets.join("、") + "）");
+    } else {
+      const bottom = packed.plans.reduce((max, plan) => Math.max(max, plan.origin[1] + plan.size[1]), 0);
+      const flagSize: UpstreamPoint = [snap(CELL_W), snap(HEADER + MARGIN * 2 + flagNets.length * CELL_H)];
+      const sheet = PAPER_SIZE[paper] ?? PAPER_SIZE.A4!;
+      const below: UpstreamPoint = [snap(MARGIN), snap(bottom + BLOCK_GAP)];
+      const right = packed.plans.reduce((max, plan) => Math.max(max, plan.origin[0] + plan.size[0]), 0);
+      const overflow = below[1] + flagSize[1] > sheet[1];
+      if (overflow) warnings.push("电源标志块放不下了：纸张 " + paper + " 高度不足，改放右侧");
+      const origin: UpstreamPoint = overflow ? [snap(right + COLUMN_GAP), snap(MARGIN)] : below;
+      const flagRegion = sch.region({
+        name: POWER_FLAG_BLOCK,
+        description: "PWR_FLAG：给电源输入脚提供驱动源（ERC 的 power_pin_not_driven 靠它闭环）",
+        origin,
+        size: flagSize,
+      });
+      flagNets.forEach((net, index) => {
+        const local: UpstreamPoint = [snap(MARGIN), snap(HEADER + MARGIN + index * CELL_H)];
+        const reference = "#FLG" + String(index + 1).padStart(2, "0");
+        try {
+          flagRegion.addSymbol({
+            libraryPath: flagSymbol.libraryPath,
+            libId: "power:PWR_FLAG",
+            reference,
+            at: local,
+          });
+          const end: UpstreamPoint = [snap(local[0] + LABEL_LEN * 2), snap(local[1])];
+          flagRegion.wire({ reference, pin: "1" }, end);
+          // 分页时电源网在这页是一条层次端口；标志必须挂同名端口才能并进同一个网，
+          // 挂普通 label 只在页内连通，ERC 仍判「电源输入脚没有驱动」。
+          if (portSet.has(net)) {
+            flagRegion.hierarchicalLabel(net, end);
+          } else {
+            flagRegion.label(net, end);
+          }
+        } catch (error) {
+          warnings.push(net + " 的 PWR_FLAG 画不出来：" + messageOf(error));
+        }
+      });
+    }
+  }
+
   const rendered = sch.render();
   const texts = stableUuids([rendered.schematic, rendered.project], options.uuidSeed ?? model.projectName);
   const schematic = texts[0] ?? "";
@@ -873,6 +1024,7 @@ async function emitPaged(model: EmitModel, options: EmitOptions): Promise<EmitRe
       reuseDesignPlan: true,
       sheetFile: plan.file,
       writeProject: false,
+      emitPowerFlags: index === 0,
       uuidSeed: model.projectName + "#p" + String(index + 1),
     });
     placedTotal += result.stats.placed;

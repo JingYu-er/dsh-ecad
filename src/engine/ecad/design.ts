@@ -118,8 +118,14 @@ export function netlistAcceptance(input: {
   readonly explicit: boolean;
   readonly ok: boolean;
   readonly skipped: number;
+  /** 工程带手写模型（source.project.json）：只有网表这一条路，没有旧路可退。 */
+  readonly handwritten?: boolean;
 }): "accept" | "fallback" | "reject" {
-  if (!input.ok) return input.explicit ? "reject" : "fallback";
+  const pinned = input.explicit || input.handwritten === true;
+  if (!input.ok) return pinned ? "reject" : "fallback";
+  // 手写模型建出的板缺件时不能「照样交付」，也不能「换条路重来」：换路等于把完整设计改成
+  // 一份缺件的板，用户还看不出缺哪几件。直接拒绝并列出缺件，才是可行动的结论（S285）。
+  if (input.skipped > 0 && input.handwritten === true) return "reject";
   if (input.skipped > 0 && !input.explicit) return "fallback";
   return "accept";
 }
@@ -245,9 +251,18 @@ export async function runEcadDesign(request: DesignRequest): Promise<DesignResul
         : made.error,
       started,
     );
-    const verdict = netlistAcceptance({ explicit: explicitNetlist, ok: made.ok, skipped: made.skipped.length });
+    const handwritten = findSourceFile(workspace.projectDir) !== null;
+    const verdict = netlistAcceptance({ explicit: explicitNetlist, ok: made.ok, skipped: made.skipped.length, handwritten });
     if (verdict === "reject") {
-      return { ok: false, error: made.error, steps, kicadDir: "", pcbFile: "", schematicFile: "", notes };
+      const missing = made.skipped.slice(0, 8).join("、") + (made.skipped.length > 8 ? " 等" : "");
+      return {
+        ok: false,
+        error: made.ok
+          ? "网表建板缺 " + String(made.skipped.length) + " 件封装：" + missing
+            + "。手写模型工程不回落 tscircuit：补齐 footprint（或在封装库里加上这几个）后重试。"
+          : made.error,
+        steps, kicadDir: "", pcbFile: "", schematicFile: "", notes,
+      };
     }
     if (verdict === "accept") {
       builtFromNetlist = true;

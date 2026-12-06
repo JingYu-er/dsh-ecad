@@ -104,6 +104,7 @@ const suites = [
   "vendor-builder-units.test.mjs",
   "source-emit-units.test.mjs",
   "source-pipeline-units.test.mjs",
+  "source-flags-units.test.mjs",
   "session-context-units.test.mjs",
   "web-api-units.test.mjs",
 ];

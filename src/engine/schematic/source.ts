@@ -78,6 +78,8 @@ export interface SourceProject {
   readonly powerNets?: Readonly<Record<string, string>>;
   /** 这一页要对外开的层次端口（跨页网络名）。 */
   readonly ports?: readonly string[];
+  /** 要挂 PWR_FLAG 的网络名：电源输入脚没有驱动源时，ERC 靠它闭环（不是连接，是声明）。 */
+  readonly powerFlags?: readonly string[];
   readonly pagination?: { readonly maxPartsPerPage?: number };
 }
 
@@ -244,6 +246,8 @@ export function parseSourceProject(text: string, origin = "source"): ParsedSourc
     }
   }
 
+  const powerFlags = asStringArray(raw.powerFlags);
+
   const project: SourceProject = {
     schema,
     projectName: asString(raw.projectName),
@@ -254,8 +258,10 @@ export function parseSourceProject(text: string, origin = "source"): ParsedSourc
     blocks,
     powerNets: Object.keys(powerNets).length === 0 ? undefined : powerNets,
     ports: asStringArray(raw.ports).length === 0 ? undefined : asStringArray(raw.ports),
-    pagination: isRecord(raw.pagination) && typeof raw.pagination.maxPartsPerPage === "number"
-      ? { maxPartsPerPage: raw.pagination.maxPartsPerPage }
+    powerFlags: powerFlags.length === 0 ? undefined : powerFlags,
+    // 空对象 {} 也是一条声明：按功能块分页（一块一页）；maxPartsPerPage 只管一块内部再怎么切。
+    pagination: isRecord(raw.pagination)
+      ? (typeof raw.pagination.maxPartsPerPage === "number" ? { maxPartsPerPage: raw.pagination.maxPartsPerPage } : {})
       : undefined,
   };
 
@@ -357,6 +363,16 @@ export function validateSourceProject(project: SourceProject): SourceDiagnostic[
   for (const port of project.ports ?? []) {
     if (!netNames.has(port)) push("error", "source.port.unknown", "ports 指向不存在的网络：" + port, port);
   }
+  for (const name of project.powerFlags ?? []) {
+    if (!netNames.has(name)) push("error", "source.power_flag.unknown", "powerFlags 指向不存在的网络：" + name, name);
+  }
+  // noConnect 的语义是「这一只脚空着」，接了两个以上端点还标 noConnect 就是自相矛盾：
+  // 图上要么画线、要么打叉，不能两样都写。
+  for (const net of project.nets) {
+    if (net.noConnect === true && net.pins.length > 1) {
+      push("error", "source.net.no_connect_multi", "网络「" + net.name + "」标了 noConnect 却接了 " + String(net.pins.length) + " 个端点", net.name);
+    }
+  }
 
   return diagnostics;
 }
@@ -380,8 +396,9 @@ export function formatDiagnostics(diagnostics: readonly SourceDiagnostic[]): str
  *
  * 两个决定：
  * - 器件没写 block 时这里不猜，交给 emit.ts 的位号前缀表；两处都猜就会有两套答案。
- * - 单端点且 noConnect 的网络不进 EmitModel：写出器只画两端以上的网络，塞进去只会得到一个
- *   多出来的标签；「这个脚确实不接」由诊断保留，不伪造连接。
+ * - 单端点且 noConnect 的网络照样进 EmitModel，但带 noConnect 标记：写出器必须在那个引脚上
+ *   落 (no_connect …)。只在诊断里记一笔的话，图上就少一个叉，ERC 仍按「脚没接」报错——
+ *   诊断与图纸必须是同一个口径。
  */
 export function sourceToEmitModel(project: SourceProject): EmitModel {
   const parts: EmitPart[] = project.parts.map((part) => {
@@ -398,8 +415,10 @@ export function sourceToEmitModel(project: SourceProject): EmitModel {
   });
 
   const nets: EmitNet[] = project.nets
-    .filter((net) => net.pins.length >= 2)
-    .map((net) => ({ name: net.name, pins: [...net.pins] }));
+    .filter((net) => net.pins.length >= 2 || (net.noConnect === true && net.pins.length === 1))
+    .map((net) => (net.noConnect === true && net.pins.length === 1
+      ? { name: net.name, pins: [...net.pins], noConnect: true }
+      : { name: net.name, pins: [...net.pins] }));
 
   const blocks: EmitBlock[] = (project.blocks ?? []).map((block) => ({
     name: block.name,
@@ -416,7 +435,12 @@ export function sourceToEmitModel(project: SourceProject): EmitModel {
     blocks,
     ...(project.powerNets === undefined ? {} : { powerNets: project.powerNets }),
     ...(project.ports === undefined ? {} : { ports: project.ports }),
-    ...(project.pagination === undefined ? {} : { pagination: project.pagination }),
+    ...(project.powerFlags === undefined ? {} : { powerFlags: project.powerFlags }),
+    // 器件有十几件以上、又分了功能块时按块分页：一张图里塞六个模块，标题与说明会被挤没，
+    // 跨页网络也没有页标签可挂。小例子（<12 件）仍出一页，方便教学与快照测试。
+    ...(project.pagination === undefined
+      ? (parts.length >= 12 && blocks.length >= 2 ? { pagination: {} } : {})
+      : { pagination: project.pagination }),
   };
 }
 
