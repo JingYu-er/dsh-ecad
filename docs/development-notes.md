@@ -1,3 +1,25 @@
+### 二百七十八、分页原理图每页说明文字来自设计意图（S286）
+
+判断：分页只解决了「一页装不下」，没解决「每页在说什么」。`planPagedSheets` 切完页，`emitPaged` 拼 `pageModel` 时把 `blocks` 写成 `[{name: plan.name, description: ""}]`（`src/engine/schematic/emit.ts` 两处），于是源里的 `blocks[].description` 在分页路径上被静默丢弃，子页里只剩 `BLOCK_DESCRIPTION` 八条词典句。这不是版式问题，是**信息在表达层被丢掉**：同一个块在单页图纸上一直会显示 description（`groupBlocks` / `region` 有兜底），分页后反而退化。参照件（华秋 export 的模块页）每页两条 `(text …)`：一条英文模块名、一条 4–8 行中文功能/供电/应用说明。
+
+改法（四处，都在表达层，不新写图形底层）：
+1. `EmitPagePlan` 增加 `title` / `description` / `notes`；`planPagedSheets` 按 `page.parts` 反查来源块，`intent = block.description.trim() || BLOCK_DESCRIPTION[block.name]`，`title = englishBlockName(block.name)`（块名本身是 ASCII 就直接大写，否则查 `BLOCK_ENGLISH_NAME`、再按关键词表兜底，最后 `MODULE`——中文名不进英文标题）。
+2. 每页两条文字：图框标题 = 英文模块名，框内说明 = 折行后的设计意图。`emitPaged` 拼 `pageModel` 时 `blocks = [{name: plan.title, description: plan.notes}]`，并把 `parts` 上的 `block` 字段摘掉——留着 `groupBlocks` 会按中文块名再分一次块（一页又变多框），标题也拿不到。
+3. `wrapBlockNotes(description)`：目标行数 `clamp(ceil(len/40), 2, 6)`、行宽 `min(40, max(ceil(len/target), 8))`，断点优先落在标点后、行首不落收尾标点，`join("")` 回原文不丢字。`groupBlocks` 按行数给框高预留 `noteRoom = ceil(((lines-1)*2.54+7.62)/1.27)*1.27`：说明在图框内底部向上堆（vendor 的 `DESCRIPTION_Y = y2 - 3.81 - (lines-1)*2.54`），不预留就压在最下排器件的引脚标签上。
+4. 根图纸的 sheet 说明回填 `plan.description`（原先同样置空）；`docs/source-project.md` 的示例与字段表补上 `blocks[].description`（字段本来就在 `SourceBlock` 里，只是没写进文档），自检不新增错误码。
+
+证据（`node test/run-units.mjs`）：**TOTAL pass=522 fail=0**（基线 518 + 新增 `test/source-pages-notes.test.mjs` 4 条：分页计划的 title/description/notes、子页与根图纸落盘、无 description 退回词表、折行与英文名边界），并登记进 `test/run-units.mjs` 的 `suites`——不登记就不进汇总（S281 的坑）。生成样张（14 件两块，自动分页 2 页）子页 1 的图框：
+
+```
+(text "MCU & PERIPHERALS" (exclude_from_sim no) (at 12.7 13.97 0)
+  (effects (font (size 1.8 1.8)) (justify left)))
+(text "3.3V 由 LDO 从 5V 稳压供给；\n主控的每对电源脚旁都放一颗 100nF 去耦电容，\n晶振与负载电容紧贴时钟脚，复位上拉与滤波集中在块左侧，\n跨页信号统一经层次端口引到接口页与按键页。" (at 12.7 105.41 0)
+  (effects (font (size 1.27 1.27)) (justify left)))
+```
+
+子页里不再出现「主控及其就近去耦」「对外连接器与保护器件」这类词表句（测试断言）。`npx tsc --noEmit && npm run build` 通过。
+
+教训：① 分页不只是拆器件——任何随块走的元数据（说明、端口口径、电源标志）都必须在拆页处显式传下去；`{...model, blocks:[…]}` 是最容易丢字段的写法，给模型加字段时要回头看分页路径。② 版式能力受 vendor 模板限制：说明位置由 `frame-style.json` 固定在图框底部（`grid-check` 算 `DESCRIPTION_Y = y2 - descriptionBottom - (lines-1)*lineHeight`），要「左上角两条」得改 vendor 模板（有 sha256 指纹锁），所以标题在左上、说明在框内下沿并向内让出空间，而不是硬把文字挪到顶上压器件。③ 折行函数要导出成纯函数、单测直接打边界（空串、无标点长串、刚好 6 行），别只靠端到端断言——端到端只会告诉你「某页缺一句」。
 ### 二百七十七、手写模型补电源标志与未连接标记，demo 原理图 ERC 清零（S285）
 
 判断：路线 A（`source.project.json` → 本插件写 `.kicad_sch`）此前**不可能拿到 `ok=true`**——只要图里有电源输入脚，ERC 必报 `power_pin_not_driven`；只要器件有未用引脚，必报 `pin_not_connected`；而 `ecad_design` 把任何 ERC error 当整体失败。这不是「未布线」那种可解释的失败，而是模型表达能力缺两块：**声明式电源标志**与**单脚未连接标记**都在 `EmitModel` 里无处安放。

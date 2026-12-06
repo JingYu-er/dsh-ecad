@@ -236,6 +236,117 @@ const BLOCK_DESCRIPTION: Readonly<Record<string, string>> = {
   未分块: "没有归入功能块的器件，集中放在最后一框",
 };
 
+/**
+ * 块名 → 图框标题上的英文模块名。
+ *
+ * 参照件的模块页每页两条文字：一条英文模块名当标题、一条中文功能说明。词表只收常见块名，
+ * 认不出的按关键词兜底，最后才落到 MODULE——宁可能看懂，也不把中文塞进英文标题。
+ */
+const BLOCK_ENGLISH_NAME: Readonly<Record<string, string>> = {
+  主控与外设: "MCU & PERIPHERALS",
+  无源与去耦: "PASSIVES & DECOUPLING",
+  时钟: "CLOCK",
+  接口与连接: "INTERFACES & CONNECTORS",
+  按键: "PUSH BUTTONS",
+  指示与保护: "INDICATORS & PROTECTION",
+  开关: "SWITCHES",
+  未分块: "UNASSIGNED",
+  主控: "MCU",
+  无源: "PASSIVES",
+  电源: "POWER SUPPLY",
+  供电: "POWER SUPPLY",
+  接口: "INTERFACES",
+  灯: "LED INDICATORS",
+  显示: "DISPLAY",
+  传感: "SENSORS",
+  存储: "STORAGE",
+  调试: "DEBUG",
+};
+
+/** 块名里出现这些词就按它认模块；顺序即优先级。 */
+const BLOCK_ENGLISH_KEYWORD: readonly (readonly [string, string])[] = [
+  ["主控", "MCU"],
+  ["单片机", "MCU"],
+  ["电源", "POWER SUPPLY"],
+  ["供电", "POWER SUPPLY"],
+  ["去耦", "DECOUPLING"],
+  ["无源", "PASSIVES"],
+  ["接口", "INTERFACES"],
+  ["连接", "CONNECTORS"],
+  ["按键", "PUSH BUTTONS"],
+  ["键盘", "KEYPAD"],
+  ["时钟", "CLOCK"],
+  ["晶振", "CLOCK"],
+  ["指示", "INDICATORS"],
+  ["灯", "LED INDICATORS"],
+  ["显示", "DISPLAY"],
+  ["传感", "SENSORS"],
+  ["存储", "STORAGE"],
+  ["调试", "DEBUG"],
+  ["保护", "PROTECTION"],
+  ["开关", "SWITCHES"],
+];
+
+const ASCII_ONLY = /^[\x20-\x7e]+$/u;
+
+/** 图框标题上的英文模块名：块名本身是 ASCII 就直接大写使用。 */
+export function englishBlockName(name: string): string {
+  const text = name.trim();
+  if (text === "") return "MODULE";
+  const direct = BLOCK_ENGLISH_NAME[text];
+  if (direct !== undefined) return direct;
+  if (ASCII_ONLY.test(text)) return text.toUpperCase();
+  for (const [needle, english] of BLOCK_ENGLISH_KEYWORD) {
+    if (text.includes(needle)) return english;
+  }
+  return "MODULE";
+}
+
+/** 说明文字的折行宽度：参照件的模块页一行不超过 40 个汉字。 */
+const NOTE_WIDTH = 40;
+/** 折行后的行数区间：太短撑不开版面，太长会吃掉器件区。 */
+const NOTE_MIN_LINES = 2;
+const NOTE_MAX_LINES = 6;
+/** 说明的行高与图框上下留白，与 vendor 的 frame-style.json 一致（lineHeight 2.54 / 3.81）。 */
+const NOTE_LINE_HEIGHT = 2.54;
+const NOTE_FRAME_ROOM = 7.62;
+
+function noteWidth(length: number): number {
+  const target = Math.max(NOTE_MIN_LINES, Math.min(NOTE_MAX_LINES, Math.ceil(length / NOTE_WIDTH)));
+  // 上限永远是 NOTE_WIDTH：超过 6 行只可能是说明本身太长，宁可多一行也不横向压器件。
+  return Math.min(NOTE_WIDTH, Math.max(Math.ceil(length / target), 8));
+}
+
+/**
+ * 把块的设计意图折成 2–6 行、每行不超过 40 字。
+ *
+ * 为什么要折：builder 把说明画成一条多行 (text …)，行数直接决定它占多高；一句 80 字的
+ * 中文不折就会横向压到器件上。断点优先落在标点后，行首不落「，。」这类收尾标点。
+ */
+export function wrapBlockNotes(description: string): string {
+  const text = description.replace(/\s+/gu, " ").trim();
+  if (text === "") return "";
+  const width = noteWidth(text.length);
+  const lines: string[] = [];
+  let rest = text;
+  while (rest.length > width) {
+    let cut = width;
+    const windowStart = Math.floor(width * 0.6);
+    for (let index = width; index > windowStart; index -= 1) {
+      if (/[，。；：、！？,.;:!? ]/u.test(rest.slice(index - 1, index))) {
+        cut = index;
+        break;
+      }
+    }
+    // 断点落在标点前时，把紧跟其后的收尾标点一并留到本行，避免下一行以「。」开头。
+    while (cut < rest.length && /^[，。；：、！？）】」,.;:!?]/u.test(rest.slice(cut, cut + 1))) cut += 1;
+    lines.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest !== "") lines.push(rest);
+  return lines.filter((line) => line !== "").join("\n");
+}
+
 /** 按位号前缀猜块名；猜不到就进「未分块」。 */
 function inferBlock(ref: string): string {
   const match = /^([A-Za-z_#]+)/u.exec(ref);
@@ -293,13 +404,21 @@ function groupBlocks(model: EmitModel, paper: EmitPaper): BlockPlan[] {
     if (parts.length === 0) continue;
     const cols = Math.min(maxCols, parts.length <= 2 ? 1 : parts.length <= 6 ? 2 : parts.length <= 12 ? 3 : MAX_COLS);
     const rows = Math.ceil(parts.length / cols);
+    // 说明文字是块框里的第二条 (text …)，多行说明会往下占高度：不预留时它压在最下一排
+    // 器件的引脚标签上。只给多行说明预留；单行说明的版面与以前逐字节一致。
+    const description = (descriptions.get(name) ?? "").trim() || BLOCK_DESCRIPTION[name] || "";
+    const noteLines = description === "" ? 0 : description.split("\n").length;
+    const noteRoom =
+      noteLines <= 1
+        ? 0
+        : Math.ceil(((noteLines - 1) * NOTE_LINE_HEIGHT + NOTE_FRAME_ROOM) / GRID_MM) * GRID_MM;
     plans.push({
       name,
-      description: descriptions.get(name) ?? "",
+      description,
       parts,
       cols,
       rows,
-      size: [MARGIN * 2 + cols * CELL_W, HEADER + MARGIN + rows * CELL_H],
+      size: [MARGIN * 2 + cols * CELL_W, HEADER + MARGIN + rows * CELL_H + noteRoom],
       origin: [0, 0],
     });
   }
@@ -907,6 +1026,12 @@ export async function emitSchematic(model: EmitModel, options: EmitOptions): Pro
 /** 一页的拆页规格；纯数据，不依赖 builder，便于单独验证分页规则。 */
 export interface EmitPagePlan {
   readonly name: string;
+  /** 图框上的英文模块名：块名是 ASCII 就直接用，否则查词表（参照件每页一条英文模块名）。 */
+  readonly title: string;
+  /** 块的设计意图说明（单行原文；根图纸 sheet 的说明用它）。 */
+  readonly description: string;
+  /** 画在子页图框里的说明：设计意图按 ≤40 字/行折成 2–6 行；块没写就用词表兜底。 */
+  readonly notes: string;
   /** 相对 outDir 的文件名。 */
   readonly file: string;
   readonly partRefs: readonly string[];
@@ -953,8 +1078,14 @@ export function planPagedSheets(model: EmitModel, maxPartsPerPage?: number): rea
       (name) => isPowerNet(name) && model.powerNets?.[name] === undefined,
     );
     const ports = Array.from(new Set([...(planned.pagePorts[page.name] ?? []), ...powerPorts]));
+    // 这一页来自哪个块：切页只改页名，块的设计意图要跟着页走，不能退化成硬编码词表。
+    const block = blocks.find((item) => item.parts.some((part) => page.parts.includes(part.ref)));
+    const intent = (block?.description ?? "").trim();
     return {
       name: page.name,
+      title: englishBlockName(block?.name ?? page.name),
+      description: intent,
+      notes: wrapBlockNotes(intent),
       file: model.projectName + "_p" + String(index + 1) + ".kicad_sch",
       partRefs: page.parts,
       netNames: page.nets,
@@ -1009,9 +1140,17 @@ async function emitPaged(model: EmitModel, options: EmitOptions): Promise<EmitRe
     const names = new Set(plan.netNames);
     const pageModel: EmitModel = {
       ...model,
-      parts: model.parts.filter((part) => owned.has(part.ref)),
+      // 器件自带的 block 字段先摘掉：它写的是中文块名，留着的话 groupBlocks 会按它再分一次块
+      // （一页又变回多框），也拿不到下面那个英文模块名当图框标题。
+      parts: model.parts
+        .filter((part) => owned.has(part.ref))
+        .map((part) => {
+          const { block: _block, ...rest } = part;
+          return rest;
+        }),
       nets: model.nets.filter((net) => names.has(net.name)),
-      blocks: [{ name: plan.name, description: "", parts: plan.partRefs }],
+      // 每页两条文字：图框标题 = 英文模块名，说明 = 块的设计意图（折行后）。都不再由词表硬编码。
+      blocks: [{ name: plan.title, description: plan.notes, parts: plan.partRefs }],
       ports: plan.ports,
       portLabels,
     };
@@ -1045,7 +1184,8 @@ async function emitPaged(model: EmitModel, options: EmitOptions): Promise<EmitRe
 
   const pageSpecs: PageSpec[] = plans.map((plan) => ({
     name: plan.name,
-    description: "",
+    // 根图纸的 sheet 说明也用设计意图：子页框里画的是折行版，这里要回单行原文。
+    description: plan.description,
     file: plan.file,
     ports: plan.ports.map((name) => ({ name: portLabel(name, portLabels), direction: "bidirectional" as const })),
   }));

@@ -35,9 +35,9 @@
     { "name": "BOOT0", "pins": ["U1.44"], "noConnect": true }
   ],
   "blocks": [
-    { "name": "电源" },
-    { "name": "主控", "size": [180, 120] },
-    { "name": "灯", "origin": [200, 40] }
+    { "name": "电源", "description": "5V 输入经 LDO 稳压到 3.3V，输入输出各有一颗滤波电容" },
+    { "name": "主控", "size": [180, 120], "description": "STM32 最小系统：去耦电容就近落在每对电源脚旁，复位上拉与晶振紧贴主控" },
+    { "name": "灯", "origin": [200, 40], "description": "状态指示灯与限流电阻，按网络名直连主控 GPIO" }
   ]
 }
 ```
@@ -57,6 +57,7 @@
 | `nets[].pins` | 是 | 端点写成 `位号.引脚号`；BGA 的 `U1.A1.2` 也切得对（从右往左找第一个点） |
 | `nets[].noConnect` | 否 | 单端点 + `noConnect` = 显式不接，不画进图，只留一条诊断 |
 | `blocks[].name` | 是 | 功能块名，图上按块分栏 |
+| `blocks[].description` | 否 | 设计意图（一句中文）；分页时画在子页图框里（自动折成 2–6 行、每行 ≤40 字），根图纸的 sheet 说明也用它；不写就退回内置词表 |
 | `blocks[].origin` / `size` | 否 | 块的起点与尺寸（毫米）；不给就按格子启发式排 |
 | `powerNets` | 否 | **先别写**，见下面的坑 |
 | `pagination` | 否 | `{ maxPartsPerPage }`，多页输出 |
