@@ -49,7 +49,8 @@ test("根图纸能被 parseSexpr 解析，sheet 记录数等于页数", () => {
   assert.ok(Array.isArray(doc), "parseSexpr 返回顶层元素表")
   assert.equal(childrenOf(doc, "sheet").length, 3)
   assert.equal(childrenOf(doc, "sheet_instances").length, 1)
-  assert.equal(atomOf(childOf(doc, "paper"), 1), "A2")
+  // 两列排布后 3 页在 A4 里放得下（早先单列一到底才会升到 A2）。
+  assert.equal(atomOf(childOf(doc, "paper"), 1), "A4")
   assert.equal(atomOf(childOf(childOf(doc, "title_block"), "title"), 1), "D_NFC")
 })
 
@@ -155,8 +156,15 @@ test("图纸框与端口都在 1.27mm 栅格上，且自上而下不重叠", () 
     assert.ok(isGrid(box.w), "宽离格：" + box.w)
     assert.ok(isGrid(box.h), "高离格：" + box.h)
   }
-  for (let index = 1; index < list.length; index += 1) {
-    assert.ok(list[index].y >= list[index - 1].y + list[index - 1].h, "第 " + (index + 1) + " 张图纸压住了上一张")
+  // 根图改成两列按列高择优后，y 不再单调递增；判据换成「任意两张图纸的框不相交」。
+  for (let a = 0; a < list.length; a += 1) {
+    for (let b = a + 1; b < list.length; b += 1) {
+      const left = list[a]
+      const right = list[b]
+      const overlapX = left.x < right.x + right.w && right.x < left.x + left.w
+      const overlapY = left.y < right.y + right.h && right.y < left.y + left.h
+      assert.ok(!(overlapX && overlapY), "第 " + (a + 1) + " 张与第 " + (b + 1) + " 张图纸重叠")
+    }
   }
   const sheets = childrenOf(doc, "sheet")
   sheets.forEach((sheet, index) => {

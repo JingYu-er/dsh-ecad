@@ -45,10 +45,10 @@ test("一页一块：块名、文件名、器件归属都按模型来", () => {
   assert.deepEqual(pages[1].partRefs, ["R3", "R4"]);
 });
 
-test("端口按跨页网络开，电源网也开（没有电源符号映射时）", () => {
+test("端口只按跨页网络开，电源网不再当端口（改用电源符号连通）", () => {
   const pages = planPagedSheets(sampleModel());
-  assert.deepEqual(pages[0].ports, ["SIG", "GND", "VCC"]);
-  assert.deepEqual(pages[1].ports, ["SIG", "GND", "VCC"]);
+  assert.deepEqual(pages[0].ports, ["SIG"]);
+  assert.deepEqual(pages[1].ports, ["SIG"]);
   for (const page of pages) {
     assert.ok(!page.ports.includes("CLK"), "CLK 只在时钟块内，不该当端口");
   }
@@ -65,12 +65,12 @@ test("超单页上限时在同一块内切分，切口两侧的跨页网络各�
   assert.equal(pages.length, 4);
   assert.deepEqual(pages.map((page) => page.partRefs), [["R1"], ["R2"], ["R3"], ["R4"]]);
   // 切出来的每一片都带整块的网络列表（pages.ts 的既有口径：宁可多给端口，也不漏连），
-  // 所以无源的两片都开 SIG、时钟的两片都开 SIG+CLK；VCC/GND 这版没有电源符号，也当端口。
+  // 所以无源的两片都开 SIG、时钟的两片都开 SIG+CLK；VCC/GND 走电源符号，不占端口。
   assert.deepEqual(pages.map((page) => page.ports), [
-    ["SIG", "GND", "VCC"],
-    ["SIG", "GND", "VCC"],
-    ["CLK", "SIG", "GND", "VCC"],
-    ["CLK", "SIG", "GND", "VCC"],
+    ["SIG"],
+    ["SIG"],
+    ["CLK", "SIG"],
+    ["CLK", "SIG"],
   ]);
   assert.equal(new Set(pages.map((page) => page.file)).size, 4, "文件名必须唯一");
 });

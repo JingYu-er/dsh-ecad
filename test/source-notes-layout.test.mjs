@@ -75,7 +75,8 @@ function readFrame(text) {
       at: match.index,
     };
   });
-  const title = texts.find((item) => item.size === "1.8");
+  // 块标题 2.5mm（与华秋的模块名同量级），说明 1.27mm。
+  const title = texts.find((item) => item.size === "2.5");
   const note = texts.find((item) => item.size === "1.27");
   assert.ok(title, "这页没有标题文字");
   assert.ok(note, "这页没有说明文字");

@@ -1,3 +1,37 @@
+### 二百八十六、原理图版面按符号实测尺寸排：从「一列到底」到可读的层次图（S294）
+
+拿真工程（`snake-handheld` 27 件 / 6 块）与华秋导出的同电路原理图逐页对比，暴露出写出器在**版面**上的六类问题：器件跑出功能框与图框、引脚标签压住引脚名、导线被标签取代、电源网用方框标签而不是电源符号、块标题与说明同字号挤在左上、纸张与根图纸规格不对（A3 单列 19% 宽 vs 华秋 A4 两列）。逐条定位到的根因与改法：
+
+**① 版面按固定格子排，从不看符号真实尺寸**（`schematic/emit.ts`）
+- 原来按 `index % cols` / `index / cols` 落到固定 `CELL_W=38.1 × CELL_H=25.4`，48 脚 MCU 本体约 66mm 高，必然溢出格子压到邻件、跑出蓝色块框。
+- 改：新建 `schematic/symbol-extent.ts`（`symbolExtent(libraryPath, name, angle, depth)` 读符号图形与引脚算半宽半高，`snapUp`），块内格子按「本块最宽/最高的符号 + 标签带/行距」取；每排按**本排**最高的器件留（`BlockPlan.rowHeights`），块高从 228mm 降到约 130mm。
+- 派生符号是第二个坑：KiCad 的 `STM32F103C8Tx`、`AMS1117-3.3` 只有 `(extends "基类")`、没有图形，`symbolExtent` 量出 `null` 后格子又退回 38.1×25.4。现在半宽半高全 0 时按 `extends` 递归量基类（深度上限 4）。
+- 器件锚点（`addSymbol` 的 `at`）是**本体中心**：只把格子左上角给它，半个本体就伸到块外、盖住块标题。落位改成「本体中心 = 格子内 inset + 半个本体」。
+
+**② 纸张与根图纸**（`source.ts` / `pages.ts` / `emit.ts`）
+- `source.ts` 原来用 `paperFor(parts.length)` 一次性给全工程定纸（27 件 → A3），子页继承后内容缩在中间。改成「人写了 `paper` 才用，否则每页按自己内容选」（`choosePaper` 依次试 A4→A3→A2 取第一个不溢出）。
+- 根图纸从单列一到底改成两列按列高择优（`placeRootPages`，列宽按最长端口标签留），6 块从 19%×89% 变成两列；图签位置预留 `TITLE_BLOCK_RESERVE = 50`。
+
+**③ 引脚标签方向**（`vendor/huaqiu-schematic-builder`）
+- `hierarchicalLabel(name, at, angle=0)` 里写死 `(justify left bottom)`，而 KiCad 在旋转后的局部坐标里解释 justify：左侧端口用 180° 配 left 会让文字向右长回本体、压住引脚名。普通 `label` 有角度分支，只有层次标签踩坑。
+- 改：`emitPin` 显式传角度（左 180 / 右 0），并在写盘前用 `fixHierLabelJustify` 把 180°/270° 的层次标签 justify 改成 right。顶/底引脚另判：`pinSide()` 用 |dx|/halfW 与 |dy|/halfH 比大者，不再把所有脚当左右脚横拉。
+
+**④ 电源符号**（`emit.ts`）
+- 原来只有模型显式写 `powerNets` 才换符号，真工程没写 → 全用方框全局标签；而分页时电源网又被当成端口画成 `hierarchical_label`，`replacePowerLabels` 只认 `label/global_label`，于是既没替换也没警告。
+- 改：电源网不再当端口（电源符号按名字全局连通），`DEFAULT_POWER_LIB` 给 +3V3/+5V/GND/VCC/VDD/VBUS 的默认库编号，逐个 `resolveAnySymbol` 缺失只警告不猜。`PWR_FLAG` 从「事后找空位」改成参与装箱的独立块。
+- 踩坑：`planPowerPlacements` 的 `maxMoveMm` 上限是 10.16，写成 12.7 会抛错并让整块静默退回标签。
+
+**⑤ 验收判据与电源符号**（`schematic/gate.ts`）
+- 判据 4/5 把「隐藏的 Reference/Value」记不合格，而电源符号（`power:*`）自带的 `#PWR01` 与值在 KiCad 里本来就是隐藏的——一挂电源符号就必然报错。改成扣掉 `power:*` 实例数再判。
+- 顺带一条硬口径：**不许为了让版面好看把 Value 隐藏**（试过，判据立刻拦下），要挪就改坐标。
+
+**⑥ 块内按连接关系排序**（`emit.ts` 的 `orderByConnectivity`）
+- 块内原来按位号排，晶振的负载电容可能被排到页子另一头。改成按网络亲密度贪心排序：先挑邻居最多的一颗当种子（块里通常是主控），之后每次挑与已排器件连接最密的那颗。不看器件类型，故对新工程也成立。
+
+验收：`npx tsc --noEmit` 0；`node test/run-units.mjs` **537 条全绿**（含按新规格改写的 4 条：根图两列后的纸张/不重叠判据、块标题 2.5mm、给定框允许往下长、电源网不再当端口）。真工程每次写出都报「验收 8 条：通过 / 端点对账：93 个端点全部一致」。
+
+**一条过程教训**：`pdftoppm` 的输出路径是相对**当前目录**的，`cd hardware/kicad` 之后写 `../renderN` 会把图落到 `hardware/renderN`；连续几轮看的是旧目录里的同名 PNG（sha 都一样）却以为改法没生效。核对渲染结果必须先确认目录与文件时间。
+
 ### 二百八十五、子页按模块命名、中间产物归位：文件夹里只剩该打开的那几个（S293）
 
 分页子页原来叫 `<工程名>_p1.._pN`，名字不说明是哪一块；`hardware/kicad` 里又同时堆着 `.norm/.auto/.own` 候选板、`.kicad_pcb.autoroute/` 里每一步的中间板和 `.bak`。工具侧从 S290 起就只认成品（`pcb-file.ts`），但人打开工程仍要在十几个同名文件里挑。

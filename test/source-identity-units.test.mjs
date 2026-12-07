@@ -77,7 +77,11 @@ test("块给定 origin+size 时按该矩形画框", async () => {
     assert.equal(emitted.stats.placed, 3, JSON.stringify(emitted.skips));
     const text = readFileSync(emitted.schematicPath, "utf8");
     assert.ok(text.includes("(rectangle (start 30.48 50.8)"), "给定框的左下角应是 (30.48,50.8)：\n" + text.slice(0, 1600));
-    assert.ok(text.includes("(end 100.33 101.6)"), "给定框的右上角应是 (100.33,101.6)：\n" + text.slice(0, 1600));
+    // 给定框只锁左下角与宽度：器件或说明放不下时块会往下长（宁可框变高，也不挤器件/压字）。
+    const end = /\(rectangle \(start 30\.48 50\.8\) \(end ([\d.]+) ([\d.]+)\)/u.exec(text);
+    assert.ok(end, "没找到给定框的矩形：\n" + text.slice(0, 1600));
+    assert.equal(Number(end[1]), 100.33, "给定框的右边界应是 origin.x + size.x");
+    assert.ok(Number(end[2]) >= 101.6, "给定框至少要有 size.y 高，实际 " + end[2]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

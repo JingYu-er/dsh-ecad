@@ -66,6 +66,14 @@ interface Tally {
   emptyValue: number;
   hiddenReference: number;
   hiddenValue: number;
+  /**
+   * power:* 符号实例数。
+   *
+   * KiCad 的电源符号（power:GND / power:+3V3 / power:PWR_FLAG）自带隐藏的位号（#PWR01）
+   * 与隐藏的值，这是符号库的既定写法，不是"人把器件字段藏起来了"。判据 4/5 要扣掉它们，
+   * 否则一挂电源符号就必然判不合格（P3 换成电源符号后实测 hidden-reference / hidden-value 双双报错）。
+   */
+  powerSymbols: number;
   powerLabels: number;
   /** 根图纸里出现过的电源名 global_label（用来和 sheet pin 名比对）。 */
   powerLabelNames: string[];
@@ -151,6 +159,7 @@ function tallyOf(root: SExprNode[]): Tally {
     emptyValue: 0,
     hiddenReference: 0,
     hiddenValue: 0,
+    powerSymbols: 0,
     powerLabels: 0,
     powerLabelNames: [],
     sheetPins: new Set<string>(),
@@ -164,6 +173,12 @@ function tallyOf(root: SExprNode[]): Tally {
 
   // 属性块可能出现在符号实例里，也可能在别处；判据按全文统计，这里扫全树。
   walk(root, (list) => {
+    if (headOf(list) === "symbol") {
+      const libId = list.find((item) => Array.isArray(item) && headOf(item) === "lib_id");
+      const id = libId === undefined ? "" : String(atomOf(libId, 1) ?? "");
+      if (id.startsWith("power:")) tally.powerSymbols += 1;
+      return;
+    }
     if (headOf(list) !== "property") return;
     const name = atomOf(list, 1);
     if (name === "Reference" && isHidden(list)) tally.hiddenReference += 1;
@@ -284,16 +299,16 @@ export function checkSchematicText(text: string, opts: GateOptions = {}): GateRe
     {
       id: "hidden-reference",
       label: "被隐藏的 Reference",
-      passed: tally.hiddenReference === 0,
-      count: tally.hiddenReference,
-      detail: `隐藏 Reference 的属性 ${tally.hiddenReference} 个（目标 0）`,
+      passed: tally.hiddenReference - tally.powerSymbols <= 0,
+      count: Math.max(0, tally.hiddenReference - tally.powerSymbols),
+      detail: `隐藏 Reference 的属性 ${tally.hiddenReference} 个，其中电源符号自带 ${tally.powerSymbols} 个（目标 0）`,
     },
     {
       id: "hidden-value",
       label: "被隐藏的 Value",
-      passed: tally.hiddenValue === 0,
-      count: tally.hiddenValue,
-      detail: `隐藏 Value 的属性 ${tally.hiddenValue} 个（目标 0）`,
+      passed: tally.hiddenValue - tally.powerSymbols <= 0,
+      count: Math.max(0, tally.hiddenValue - tally.powerSymbols),
+      detail: `隐藏 Value 的属性 ${tally.hiddenValue} 个，其中电源符号自带 ${tally.powerSymbols} 个（目标 0）`,
     },
     {
       id: "power-label",

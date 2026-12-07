@@ -14,7 +14,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { EmitBlock, EmitModel, EmitNet, EmitPaper, EmitPart } from "./emit.js";
-import { paperFor } from "./redraw.js";
 
 /** 模型版本号。字段只增不改：老工程的 source 文件升级后仍能读。 */
 export const SOURCE_SCHEMA_VERSION = 1;
@@ -476,7 +475,9 @@ export function sourceToEmitModel(project: SourceProject): EmitModel {
   return {
     projectName: project.projectName,
     title: project.title ?? project.projectName,
-    paper: project.paper ?? paperFor(project.parts.length),
+    // 纸张只在人显式写了 project.paper 时才定死；否则交给写出器按「这一页的实际内容」选。
+    // 分页时每页器件数差得很远，按整工程器件数给所有子页同一张纸，小页会空成一片。
+    ...(project.paper === undefined ? {} : { paper: project.paper }),
     parts,
     nets,
     blocks,

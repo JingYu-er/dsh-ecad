@@ -50,8 +50,15 @@ export interface SheetNetResult {
   readonly floatingPins: readonly string[];
 }
 
+/** 量化到 0.0001 mm 再分桶：引脚坐标是算出来的（库坐标 + 符号变换），导线端点是从文件里读的十进制，
+ * 同一个点可能带着 1e-14 的尾巴落到 0.02 格的两侧（172.72999999999996 与 172.73），键就会分家。
+ * 先收到 4 位小数，两边再按 0.02 分桶，结果就一致了。 */
+function quantize(value: number): number {
+  return Math.round(value * 1e4) / 1e4;
+}
+
 function pointKey(x: number, y: number): string {
-  return `${Math.round(x / GRID_MM)}:${Math.round(y / GRID_MM)}`;
+  return `${Math.round(quantize(x) / GRID_MM)}:${Math.round(quantize(y) / GRID_MM)}`;
 }
 
 class DisjointSet {
