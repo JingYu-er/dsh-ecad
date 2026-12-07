@@ -170,6 +170,13 @@ export interface EmitNet {
   readonly pins: readonly string[];
   /** 这一只脚明确空着：不挂标签，改在引脚上落 (no_connect …)。只允许单端点网络。 */
   readonly noConnect?: boolean;
+  /**
+   * 未用但留了接线位：单端点也画，标签写网络名（PA0_SPARE 这种）。
+   *
+   * 差别只在图形：noConnect 是叉，spare 是引线加标签；两者都不参与跨页端口，
+   * 因为备用脚没有对端，做成层次标签会在根图纸上多出一排没有去向的端口。
+   */
+  readonly spare?: boolean;
 }
 
 export interface EmitBlock {

@@ -15,6 +15,7 @@
     "client",
     "templates",
     "assets",
+    "skills",
     "docs/reading-guide.md",
     "docs/references",
     "cordis.patch.yml",

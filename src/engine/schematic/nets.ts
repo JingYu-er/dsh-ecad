@@ -5,6 +5,7 @@
  * 1. 坐标按 0.02 mm 取整做节点键，导线两端合并；
  * 2. 标号与引脚先吸附到最近的导线端点/线身（0.35 mm 内），吸附不到就落在自己坐标上；
  * 3. 同名电源符号合并（KiCad 里同名电源就是同一网络），电源优先于标号作为网络名；
+ *    PWR_FLAG 例外：它只是电源输出标记，不定义网名，否则两块 flag 会把两条轨并成一个网；
  * 4. `no_connect` 标记单独记录，供检查规则判断「既接网络又标了不连接」。
  *
  * 这里只做单张图纸。跨图纸的全局标号与同名电源由 `model.ts` 合并；
@@ -39,6 +40,8 @@ export interface SheetNet {
   readonly hasNoConnect: boolean;
   /** 含全局标号或层级标号：跨图纸按名字合并。 */
   readonly global: boolean;
+  /** 这个网上的 PWR_FLAG 数量：ERC 靠它判断电源有没有驱动源。 */
+  readonly powerFlags: number;
 }
 
 export interface SheetNetResult {
@@ -186,6 +189,7 @@ export function buildSheetNets(sheet: SchFile): SheetNetResult {
   }
 
   const powerRecords: { name: string; node: string }[] = [];
+  const stubRecords: string[] = [];
   const pinRecords: {
     key: string;
     ref: string;
@@ -198,7 +202,16 @@ export function buildSheetNets(sheet: SchFile): SheetNetResult {
   for (const symbol of sheet.symbols) {
     const placedPins = pinsOfSymbol(sheet, symbol);
     if (symbol.isPower) {
-      for (const pin of placedPins) powerRecords.push({ name: symbol.value, node: attach({ x: pin.x, y: pin.y }) });
+      // PWR_FLAG 不是「网名」，是挂在某个网上的电源输出标记：它自己不定义网络。
+      // 早先按同名合并，两块 PWR_FLAG（一块在 +5V、一块在 GND）都把名字记成 PWR_FLAG，
+      // 于是 +5V 和 GND 被并成同一个网（C3 两个脚同网、J2 两脚同网），lint 里看着像短路，
+      // 而 kicad-cli 的网表本来是分开的。这里只把它挂在线节点上，名字不参与合并与命名。
+      const stub = /PWR_FLAG/iu.test(symbol.value) || /pwr_flag/iu.test(symbol.libId);
+      for (const pin of placedPins) {
+        const node = attach({ x: pin.x, y: pin.y });
+        if (stub) stubRecords.push(node);
+        else powerRecords.push({ name: symbol.value, node });
+      }
       continue;
     }
     if (symbol.ref === "" || symbol.ref.startsWith("#")) continue;
@@ -266,13 +279,14 @@ export function buildSheetNets(sheet: SchFile): SheetNetResult {
     pins: NetPin[];
     noConnect: boolean;
     global: boolean;
+    powerFlags: number;
   }
   const groups = new Map<string, Group>();
   const groupOf = (nodeKey: string): Group => {
     const root = dsu.find(nodeKey);
     let group = groups.get(root);
     if (group === undefined) {
-      group = { labels: [], power: [], pins: [], noConnect: false, global: false };
+      group = { labels: [], power: [], pins: [], noConnect: false, global: false, powerFlags: 0 };
       groups.set(root, group);
     }
     return group;
@@ -287,6 +301,7 @@ export function buildSheetNets(sheet: SchFile): SheetNetResult {
     const group = groupOf(record.node);
     if (!group.power.includes(record.name)) group.power.push(record.name);
   }
+  for (const node of stubRecords) groupOf(node).powerFlags += 1;
   for (const record of pinRecords) {
     const group = groupOf(record.node);
     const noConnect = noConnectNodes.has(record.marker);
@@ -318,6 +333,7 @@ export function buildSheetNets(sheet: SchFile): SheetNetResult {
       pins: group.pins,
       hasNoConnect: group.noConnect,
       global: group.global,
+      powerFlags: group.powerFlags,
     });
     for (const pin of group.pins) pinNet.set(`${pin.ref}:${pin.number}`, index);
   }

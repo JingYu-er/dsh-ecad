@@ -15,6 +15,8 @@
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { lintSchematic } from "../lib/engine/schematic/lint.js";
+import { readSchematic } from "../lib/engine/schematic/model.js";
 import { runSourcePipeline } from "../lib/engine/schematic/source-pipeline.js";
 import { formatDiagnostics, readSourceProject } from "../lib/engine/schematic/source.js";
 
@@ -172,6 +174,24 @@ async function main() {
     notes.push("验收 8 条：" + (result.gate.ok ? "通过" : "未通过（" + failed.join("、") + "）"));
   }
   if (result.parity !== undefined) notes.push("端点对账：" + result.parity.summary);
+  // 第三道闸：电气完整性（去耦 / 晶振负载 / 上拉 / 未用脚 / 电源驱动 / BOM）。
+  // 读的是刚写出来的那张图而不是模型：模型说「接了电容」和图上有电容不是一回事。
+  let lint = null;
+  if (result.ok && typeof result.schematicPath === "string" && result.schematicPath !== "") {
+    try {
+      const report = lintSchematic(readSchematic(result.schematicPath).report);
+      lint = { ok: report.ok, summary: report.summary };
+      notes.push("电路完整性 lint：" + (report.ok
+        ? "通过（fail 0 / warn " + String(report.summary.warn) + "）"
+        : "未通过（fail " + String(report.summary.fail) + " / warn " + String(report.summary.warn) + "）"));
+      for (const finding of report.findings) {
+        if (finding.severity === "info") continue;
+        notes.push("[lint:" + finding.severity + "] " + finding.rule + "  " + finding.message);
+      }
+    } catch (error) {
+      notes.push("电路完整性 lint 跑不起来：" + (error instanceof Error ? error.message : String(error)));
+    }
+  }
 
   const stage = result.ok ? undefined : stageOf(result.diagnostics);
   const payload = {
@@ -188,6 +208,7 @@ async function main() {
     warnings: result.warnings,
     diagnostics: result.diagnostics,
     droppedNets: nets,
+    lint,
     notes,
   };
   if (stage !== undefined) {

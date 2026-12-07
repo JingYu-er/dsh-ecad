@@ -40,6 +40,8 @@ export interface SchNetView {
   readonly sheets: readonly string[];
   readonly labels: readonly string[];
   readonly pins: readonly { ref: string; number: string; name: string }[];
+  /** 这个网上的 PWR_FLAG 数量（电源符号本身不算器件，只能这么带出来）。 */
+  readonly powerFlags?: number;
 }
 
 export type SchBlockKind = "mcu" | "nfc" | "optical" | "power" | "interface" | "keys" | "other";
@@ -171,6 +173,7 @@ interface MergedNet {
   sheets: Set<string>;
   labels: Set<string>;
   pins: { ref: string; number: string; name: string }[];
+  powerFlags: number;
 }
 
 const INTERFACE_SPEC = {
@@ -221,12 +224,13 @@ export function readSchematic(rootFile: string): ReadSchematicResult {
       const globalKey = net.kind === "power" || net.global ? `g:${net.name}` : `l:${sheet.relFile}:${net.name}`;
       let entry = merged.get(globalKey);
       if (entry === undefined) {
-        entry = { name: net.name, kind: net.kind, sheets: new Set(), labels: new Set(), pins: [] };
+        entry = { name: net.name, kind: net.kind, sheets: new Set(), labels: new Set(), pins: [], powerFlags: 0 };
         merged.set(globalKey, entry);
       }
       entry.sheets.add(net.sheet);
       for (const label of net.labels) entry.labels.add(label);
       for (const pin of net.pins) entry.pins.push({ ref: pin.ref, number: pin.number, name: pin.name });
+      entry.powerFlags += net.powerFlags;
       localNets.push(net);
     }
     if (result.floatingPins.length > 0) {
@@ -278,6 +282,7 @@ export function readSchematic(rootFile: string): ReadSchematicResult {
       sheets: [...net.sheets].sort(),
       labels: [...net.labels].sort(),
       pins: net.pins,
+      powerFlags: net.powerFlags,
     }))
     .sort((a, b) => b.pins.length - a.pins.length || a.name.localeCompare(b.name));
 

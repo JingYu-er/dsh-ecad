@@ -1,3 +1,30 @@
+### 二百八十七、写完图之后才发现的：PWR_FLAG 被当成电源网名、lint 与 spare 接线位（S295）
+
+版面修完之后，把写出器接上「读回来体检」这条链（`ecad_sch_check` + `scripts/emit-from-source.mjs` 的 lint 输出），立刻照出三类问题：图上看着没事、网表却是错的；规范缺失没人拦；单脚网络根本没有出口。
+
+**① PWR_FLAG 被并成电源网，读回来像短路**（`schematic/nets.ts`）
+- 现象：Temp 工程的 `ecad_sch_check` 报 `+5V/GND/PWR_FLAG` 是一个网（C3.1 与 C3.2、J2.1 与 J2.2 同网）。
+- 根因：网表合并把每个 `isPower` 符号的 `value` 当网名、同名即并。两块 PWR_FLAG（一块挂 +5V、一块挂 GND）value 都叫 `PWR_FLAG`，于是把两条轨并成一条。`kicad-cli sch export netlist --format kicadxml` 导出的网表里它们是分开的——是我们读错，不是图错。
+- 改：`const stub = /PWR_FLAG/iu.test(symbol.value) || /pwr_flag/iu.test(symbol.libId);`，命中则只记进 `stubRecords`（挂到所在线节点）**不参与同名合并、不参与命名**。
+- 顺带：`SheetNet`/`MergedNet`/`SchNetView` 全线补 `powerFlags: number`，让 lint 能判断「这条轨有没有驱动源」——PWR_FLAG 是电源符号，不出现在 `report.components` 里，只能靠计数。
+
+**② lint 六类规则**（新增 `schematic/lint.ts`，`ecad_sch_check` 与 CLI 都接）
+- 规则：`decoupling`（每只 MCU 电源脚所在的网要有 100nF，每条轨要有 ≥1µF bulk）、`crystal`（晶振两脚各一只对地电容）、`pull`（NRST 上拉 / BOOT0 下拉 / 按键上下拉）、`unused-pins`（脚既没接也没标签 → 应引 `*_SPARE`）、`power-flag`（每条轨要有 power_out 或 PWR_FLAG）、`bom`（值与封装不能空）。
+- 接入：`checks.ts` 把 `lintSchematic(report).findings` 逐条 `add("lint." + rule, …)`，fail→error、warn→warning、info→info；`scripts/emit-from-source.mjs` 在验收之后打一行汇总 + 逐条明细。
+- 两条口径校准：`decoupling.missing` 定成 **warn**（缺去耦是质量问题，KiCad ERC 也不报；fail 只留给电气断裂/短路），`pullup.key` 定成 **info**（内部上拉是常见有意设计）。
+- 踩坑：`parseFarads("100nF") === 1.0000000000000001e-7`，判据写 `<= 1e-7` 会把正常的 100nF 判掉、报「+3V3 上只有 0 只」。改成 `<= 1.1e-7`（10% 容差）。
+
+**③ 单脚网络要有出口：`spare` 字段**（`source.ts` / `emit.ts`）
+- 原来「只有一个引脚且不接」只能写 `noConnect: true`，画出图来只打个叉，等于没有接线位。
+- 改：`SourceNet`/`EmitNet` 增 `spare?: boolean`——单端点且 `spare` 时照常画引线与网络标签（但不做层次端口，否则根图纸会多出一排没有去向的端口）；`noConnect` 仍是打叉。校验补一条 `source.net.spare_multi`（spare 只允许单端点）。
+
+**④ 页脚说明试过多行，回退单行**
+- 把每个功能块的 `description` 改成分段多行（功能/供电/应用）后，PDF 里行距远小于 `NOTE_LINE_HEIGHT=2.54`，三行叠在一起压字。原因在图框 fragment：说明是**一个**多行 `text`，行距由 KiCad 按字号（1.27）算，不由我们的 `noteHeight` 决定。
+- 决定：`description` 保持一行（写「器件 + 接口 + 供电」三段用分号连），多行说明要做就得把每行拆成独立 `text` 项，属版面框架改造，另立计划。
+
+**⑤ 单测**
+- 本系列改动后 `node test/run-units.mjs` 仍 537 全绿；`decoupling` 降级前曾有 3 条断言变红（夹具 D_NFC 没有去耦电容），降级后回绿——没有为了过测试去改夹具数据。
+
 ### 二百八十六、原理图版面按符号实测尺寸排：从「一列到底」到可读的层次图（S294）
 
 拿真工程（`snake-handheld` 27 件 / 6 块）与华秋导出的同电路原理图逐页对比，暴露出写出器在**版面**上的六类问题：器件跑出功能框与图框、引脚标签压住引脚名、导线被标签取代、电源网用方框标签而不是电源符号、块标题与说明同字号挤在左上、纸张与根图纸规格不对（A3 单列 19% 宽 vs 华秋 A4 两列）。逐条定位到的根因与改法：

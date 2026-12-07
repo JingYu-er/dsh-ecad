@@ -11,6 +11,7 @@
 import { readFileSync } from "node:fs";
 
 import type { SchematicReport } from "./model.js";
+import { lintSchematic } from "./lint.js";
 import { crossCheckPcb, readPcb, type PcbCheckReport } from "./pcb.js";
 
 export type Severity = "error" | "warning" | "info";
@@ -191,6 +192,18 @@ export function checkSchematic(schematic: SchematicReport, options: { pcbFile?: 
     } catch (error) {
       add("ioc.read-failed", "error", `.ioc 读取失败：${error instanceof Error ? error.message : String(error)}`, options.iocFile);
     }
+  }
+
+  // 电路完整性 lint（去耦 / 晶振负载 / 上下拉 / 未用脚 / 电源标志 / BOM）：
+  // 版面判据只证明「画得对」，这些规则证明「电路是能用的」。失败按 error 计，
+  // 让 ecad_sch_check 的总判据能直接拦住缺去耦或晶振电容的图。
+  for (const finding of lintSchematic(schematic).findings) {
+    add(
+      "lint." + finding.rule,
+      finding.severity === "fail" ? "error" : finding.severity === "warn" ? "warning" : "info",
+      finding.message,
+      finding.evidence,
+    );
   }
 
   for (const warning of schematic.warnings) {

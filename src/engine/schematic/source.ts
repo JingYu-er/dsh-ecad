@@ -55,6 +55,13 @@ export interface SourceNet {
    * 这类网络不写进原理图（写出器只画两端以上的网络），但会留下诊断记录。
    */
   readonly noConnect?: boolean;
+  /**
+   * 未用脚但保留可接出：单端点也画，标签写成 PA0_SPARE 这种名字。
+   *
+   * 与 noConnect 的区别就是「留不留接线位」：noConnect 只打一个叉（板子做好了没法补），
+   * spare 画一段引线加标签（扩展板焊一根线就能用）。两者都只允许单端点。
+   */
+  readonly spare?: boolean;
 }
 
 export interface SourceBlock {
@@ -224,6 +231,7 @@ export function parseSourceProject(text: string, origin = "source"): ParsedSourc
       name: asString(item.name),
       pins: asStringArray(item.pins),
       noConnect: item.noConnect === true,
+      spare: item.spare === true,
     });
   }
 
@@ -357,8 +365,11 @@ export function validateSourceProject(project: SourceProject): SourceDiagnostic[
       push("error", "source.net.empty", "网络 " + net.name + " 没有任何端点", net.name);
       continue;
     }
-    if (net.pins.length < 2 && net.noConnect !== true) {
-      push("error", "source.net.single", "网络 " + net.name + " 只有 1 个端点；确实不接请写 noConnect: true", net.name);
+    if (net.pins.length < 2 && net.noConnect !== true && net.spare !== true) {
+      push("error", "source.net.single", "网络 " + net.name + " 只有 1 个端点；确实不接请写 noConnect: true，要留接线位写 spare: true", net.name);
+    }
+    if (net.spare === true && net.pins.length > 1) {
+      push("warning", "source.net.spare_multi", "网络 " + net.name + " 标了 spare 却有 " + String(net.pins.length) + " 个端点，按普通网络画", net.name);
     }
     for (const endpoint of net.pins) {
       const split = splitEndpoint(endpoint);
@@ -458,10 +469,13 @@ export function sourceToEmitModel(project: SourceProject): EmitModel {
   });
 
   const nets: EmitNet[] = project.nets
-    .filter((net) => net.pins.length >= 2 || (net.noConnect === true && net.pins.length === 1))
-    .map((net) => (net.noConnect === true && net.pins.length === 1
-      ? { name: net.name, pins: [...net.pins], noConnect: true }
-      : { name: net.name, pins: [...net.pins] }));
+    .filter((net) => net.pins.length >= 2 || (net.pins.length === 1 && (net.noConnect === true || net.spare === true)))
+    .map((net) => {
+      if (net.pins.length !== 1) return { name: net.name, pins: [...net.pins] };
+      if (net.noConnect === true) return { name: net.name, pins: [...net.pins], noConnect: true };
+      if (net.spare === true) return { name: net.name, pins: [...net.pins], spare: true };
+      return { name: net.name, pins: [...net.pins] };
+    });
 
   const blocks: EmitBlock[] = (project.blocks ?? []).map((block) => ({
     name: block.name,
