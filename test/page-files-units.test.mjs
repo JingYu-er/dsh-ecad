@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { englishSlug } from "../lib/engine/schematic/block-names.js";
+import { englishBlockName, englishSlug } from "../lib/engine/schematic/block-names.js";
 import { pageFileBase, sanitizePlaceholder, sanitizeToken, uniquePageFile } from "../lib/engine/schematic/page-files.js";
 
 test("有主器件型号时：<型号>_<英文模块名>，连字符保留（S293）", () => {
@@ -37,4 +37,11 @@ test("重名按 _2、_3 顺延并带扩展名（S293）", () => {
 test("英文模块名压成文件名片段：& 之类的符号不进文件名（S293）", () => {
   assert.equal(englishSlug("接口与连接"), "INTERFACES_CONNECTORS");
   assert.equal(englishSlug(""), "MODULE");
+});
+
+test("常见功能块有英文名：输入/音频不再落回 MODULE（S293）", () => {
+  assert.equal(englishBlockName("输入"), "INPUT");
+  assert.equal(englishBlockName("音频"), "AUDIO");
+  assert.equal(englishBlockName("串口"), "UART");
+  assert.equal(englishBlockName("神秘块"), "MODULE");
 });

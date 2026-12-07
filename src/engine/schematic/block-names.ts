@@ -33,6 +33,19 @@ const BLOCK_ENGLISH_NAME: Readonly<Record<string, string>> = {
   传感: "SENSORS",
   存储: "STORAGE",
   调试: "DEBUG",
+  输入: "INPUT",
+  音频: "AUDIO",
+  蜂鸣器: "BUZZER",
+  串口: "UART",
+  通信: "COMMUNICATION",
+  无线: "WIRELESS",
+  电机: "MOTOR",
+  驱动: "DRIVER",
+  充电: "CHARGING",
+  电池: "BATTERY",
+  复位: "RESET",
+  启动: "BOOT",
+  扩展: "EXPANSION",
 };
 
 /** 块名里出现这些词就按它认模块；顺序即优先级。 */

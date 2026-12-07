@@ -10,6 +10,8 @@
 
 验收：`node test/run-units.mjs` **536 条全绿**（521 + emit-pages +2 / page-files 6 / workdir 7）；`npx tsc --noEmit` 0；`node scripts/pack-size.mjs` 1076.7 KB / 289 文件。
 
+**用真工程复核时补的一处**：把 `snake-handheld`（27 件 / 6 块：电源 / 主控 / 显示 / 输入 / 音频 / 调试）用这一版重做到 `Temp`，子页出来是 `POWER_SUPPLY` / `MCU` / `DISPLAY` / `DEBUG`，而 `输入` 与 `音频` 落回 `MODULE` / `MODULE_2`——词表里没有这两个词，关键词兜底也没命中。补 `输入 INPUT`、`音频 AUDIO` 等 11 条常用块名，并加用例钉住（`神秘块` 仍回 `MODULE`）。这条只有跑真工程才会暴露：合成的夹具块名恰好都在词表里。
+
 ### 二百八十四、七个模块共用一个板级模型：一处解析、五处投影（S292）
 
 判断：审计 C5 的原文是「七个模块各自再解析一遍 `.kicad_pcb`」。逐行核过之后真相更糟：五个私有解析器（`diff` / `emc-deep` / `links` / `reference` / `silk`）根本没用仓库里的 s-expr 解析器，而是各自正则扫描 + 手写括号配平；括号工具也不统一——`diff.ts` / `reference.ts` / `silk.ts` 各内建一份 `blocks()`，`emc-deep.ts` / `links.ts` 调 `emc.ts` 的 `parenBlocks()`（`indexOf("(" + head)`，没有词边界，`(zone` 会命中 `(zone_connect)`），`reference.ts` / `coverage.ts` 又是一份带 `\b` 的正则。同一块板子的焊盘坐标、网络名、铺铜填充在不同体检里能得出不同答案，靠测试碰巧对齐。
