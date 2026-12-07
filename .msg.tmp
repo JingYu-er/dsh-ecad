@@ -1,8 +1,3 @@
-S295 原理图 lint 六类规则 + spare 接线位 + PWR_FLAG 不再并网
+S295 大符号位号/值放到本体右上方空带并左对齐
 
-- 新增 schematic/lint.ts：去耦/晶振/上下拉/未用脚/电源驱动/BOM 六类判据，ecad_sch_check 与 emit CLI 都接
-- nets.ts：PWR_FLAG 只挂线节点、不参与同名合并（修掉 +5V 与 GND 被并成一网的假短路），补 powerFlags 计数
-- source/emit：新增 spare 字段，单脚网络可画引线+标签而不是只打叉
-- parseFarads 容差 1.1e-7；decoupling 记 warn、pullup.key 记 info
-- skills/schematic-design：需求基线、画法规范、lint 判据与执行顺序
-- dev notes 二百八十七节记录三类根因
+原来在原点上方居中，正好压在 VBAT/VDD/VDDA 那一串脚与 +3V3 电源符号上；改到右边缘外 3.81mm、本体上缘外 5.08mm，effects 补 (justify left)，文字只往右长。
